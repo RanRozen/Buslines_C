@@ -1,0 +1,43 @@
+# ==========================================
+# C / Compilation Artifacts
+# ==========================================
+*.o
+*.obj
+*.so
+*.dll
+*.dylib
+*.a
+*.lib
+*.exe
+*.out
+*.app
+
+# ==========================================
+# CLion / JetBrains IDE Files
+# ==========================================
+.idea/
+cmake-build-*/
+CMakeUserPresets.json
+*.i64
+*.pdb
+
+# ==========================================
+# Python Artifacts
+# ==========================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.env
+.venv/
+env/
+venv/
+
+# ==========================================
+# OS & Miscellaneous
+# ==========================================
+.DS_Store
+Thumbs.db
+*.pdf
+gemini-code-*.md
