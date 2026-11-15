@@ -1,0 +1,320 @@
+{
+  "metadata": {
+    "city": "Jerusalem",
+    "country": "Israel",
+    "region": "Givat Ram / Edmond J. Safra Campus",
+    "description": "Real public transit bus stops and bus lines serving Givat Ram (Hebrew University of Jerusalem). Formatted for optimal integration with C sort algorithms (BusLine struct) and real-time routing.",
+    "c_constraints": {
+      "name": "ASCII lowercase letters and digits, max length 20",
+      "distance_meters": "0 to 1000",
+      "duration_minutes": "10 to 100",
+      "frequency_minutes": "1 to 50"
+    },
+    "campus_center": {
+      "name": "Edmond J. Safra Campus (Givat Ram)",
+      "lat": 31.7744,
+      "lon": 35.1978
+    }
+  },
+  "stops": [
+    {
+      "stop_id": "4190",
+      "name_he": "מסוף הכניסה קמפוס ספרא / דרך בלפור",
+      "name_en": "Safra Campus Entrance Terminal / Balfour Way",
+      "lat": 31.77805,
+      "lon": 35.19652,
+      "distance_to_center_m": 180,
+      "lines": ["7", "9", "14", "19", "42", "66", "68", "100", "504"],
+      "buses_c_format": [
+        ["68", 180, 24, 8],
+        ["7", 180, 26, 10],
+        ["14", 180, 22, 10],
+        ["9", 180, 18, 12],
+        ["19", 180, 32, 12],
+        ["42", 180, 28, 15],
+        ["66", 180, 35, 12],
+        ["100", 180, 40, 15],
+        ["504", 180, 45, 25]
+      ]
+    },
+    {
+      "stop_id": "1699",
+      "name_he": "קמפוס ספרא / המכון למדעי החיים",
+      "name_en": "Safra Campus / Life Sciences Institute",
+      "lat": 31.77582,
+      "lon": 35.19853,
+      "distance_to_center_m": 120,
+      "lines": ["7", "9", "66", "68", "100"],
+      "buses_c_format": [
+        ["68", 120, 25, 8],
+        ["7", 120, 27, 10],
+        ["9", 120, 19, 12],
+        ["66", 120, 36, 12],
+        ["100", 120, 42, 15]
+      ]
+    },
+    {
+      "stop_id": "1302",
+      "name_he": "קמפוס ספרא / מעונות צוויג",
+      "name_en": "Safra Campus / Zweig Dormitories",
+      "lat": 31.77254,
+      "lon": 35.19948,
+      "distance_to_center_m": 250,
+      "lines": ["7", "9", "66", "68", "100"],
+      "buses_c_format": [
+        ["68", 250, 27, 8],
+        ["7", 250, 29, 10],
+        ["9", 250, 21, 12],
+        ["66", 250, 38, 12],
+        ["100", 250, 44, 15]
+      ]
+    },
+    {
+      "stop_id": "1953",
+      "name_he": "קמפוס ספרא / מסוף כפר ההייטק",
+      "name_en": "Safra Campus / Hi-Tech Village Terminal",
+      "lat": 31.77051,
+      "lon": 35.20247,
+      "distance_to_center_m": 450,
+      "lines": ["7", "9", "66", "68", "69", "100", "504"],
+      "buses_c_format": [
+        ["68", 450, 28, 8],
+        ["69", 450, 20, 15],
+        ["7", 450, 30, 10],
+        ["9", 450, 22, 12],
+        ["66", 450, 40, 12],
+        ["100", 450, 45, 15],
+        ["504", 450, 46, 25]
+      ]
+    },
+    {
+      "stop_id": "1954",
+      "name_he": "קמפוס ספרא / מעונות ליברמן",
+      "name_en": "Safra Campus / Lieberman Dormitories",
+      "lat": 31.77123,
+      "lon": 35.20102,
+      "distance_to_center_m": 380,
+      "lines": ["7", "9", "66", "68"],
+      "buses_c_format": [
+        ["68", 380, 28, 8],
+        ["7", 380, 30, 10],
+        ["9", 380, 22, 12],
+        ["66", 380, 39, 12]
+      ]
+    },
+    {
+      "stop_id": "3609",
+      "name_he": "רקל\"ה קמפוס גבעת רם ספרא / דרך בלפור",
+      "name_en": "Light Rail Station Safra Campus / Balfour Way",
+      "lat": 31.77852,
+      "lon": 35.19598,
+      "distance_to_center_m": 210,
+      "lines": ["14", "19", "42", "68"],
+      "buses_c_format": [
+        ["68", 210, 23, 8],
+        ["14", 210, 21, 10],
+        ["42", 210, 27, 15],
+        ["19", 210, 31, 12]
+      ]
+    },
+    {
+      "stop_id": "2406",
+      "name_he": "הספרייה הלאומית / שדרות המוזיאונים / רופין",
+      "name_en": "National Library / Museum Blvd / Ruppin",
+      "lat": 31.77551,
+      "lon": 35.20352,
+      "distance_to_center_m": 550,
+      "lines": ["7", "14", "35", "66"],
+      "buses_c_format": [
+        ["14", 550, 25, 10],
+        ["7", 550, 28, 10],
+        ["35", 550, 25, 20],
+        ["66", 550, 37, 12]
+      ]
+    },
+    {
+      "stop_id": "981",
+      "name_he": "מוזיאון ישראל / שמואל סטפן וייז",
+      "name_en": "Israel Museum / Shmuel Stephan Wise",
+      "lat": 31.77320,
+      "lon": 35.20455,
+      "distance_to_center_m": 620,
+      "lines": ["7", "14", "66"],
+      "buses_c_format": [
+        ["14", 620, 26, 10],
+        ["7", 620, 29, 10],
+        ["66", 620, 38, 12]
+      ]
+    },
+    {
+      "stop_id": "6133",
+      "name_he": "משרד ראש הממשלה / דרך רופין / קריית הממשלה",
+      "name_en": "Prime Minister's Office / Ruppin / Government Complex",
+      "lat": 31.78152,
+      "lon": 35.20104,
+      "distance_to_center_m": 780,
+      "lines": ["7", "9", "14", "35", "66", "68", "100"],
+      "buses_c_format": [
+        ["68", 780, 21, 8],
+        ["9", 780, 16, 12],
+        ["14", 780, 20, 10],
+        ["7", 780, 24, 10],
+        ["35", 780, 23, 20],
+        ["66", 780, 33, 12],
+        ["100", 780, 38, 15]
+      ]
+    },
+    {
+      "stop_id": "1678",
+      "name_he": "בנייני האומה / שדרות שז\"ר / רכבת יצחק נבון",
+      "name_en": "Binyanei HaUma / Shazar Blvd / Navon Train Station",
+      "lat": 31.78753,
+      "lon": 35.20251,
+      "distance_to_center_m": 980,
+      "lines": ["9", "14", "19", "66", "68"],
+      "buses_c_format": [
+        ["9", 980, 14, 12],
+        ["68", 980, 18, 8],
+        ["14", 980, 18, 10],
+        ["19", 980, 26, 12],
+        ["66", 980, 30, 12]
+      ]
+    }
+  ],
+  "buses": [
+    {
+      "name": "7",
+      "operator": "Egged",
+      "origin": "Ramat Rachel",
+      "destination": "Givat Ram (Hi-Tech Terminal)",
+      "via": ["City Center", "King George", "Knesset", "Israel Museum", "Safra Campus"],
+      "distance": 180,
+      "duration": 26,
+      "frequency": 10
+    },
+    {
+      "name": "9",
+      "operator": "Extra",
+      "origin": "Central Station / Geula",
+      "destination": "Givat Ram (Safra Campus)",
+      "via": ["Binyanei HaUma", "Kiryat HaMemshala", "Balfour Way", "Zweig"],
+      "distance": 180,
+      "duration": 18,
+      "frequency": 12
+    },
+    {
+      "name": "14",
+      "operator": "Extra",
+      "origin": "Malha Mall / Train Station",
+      "destination": "Central Bus Station",
+      "via": ["Katamon", "Givat Ram Balfour", "Binyanei HaUma"],
+      "distance": 180,
+      "duration": 22,
+      "frequency": 10
+    },
+    {
+      "name": "16",
+      "operator": "Superbus",
+      "origin": "Bayit VeGan",
+      "destination": "Kiryat Menachem via Givat Ram",
+      "via": ["Herzl", "Givat Ram Junction", "Nayot"],
+      "distance": 280,
+      "duration": 20,
+      "frequency": 20
+    },
+    {
+      "name": "19",
+      "operator": "Extra",
+      "origin": "Mount Scopus Campus",
+      "destination": "Hadassah Ein Kerem",
+      "via": ["French Hill", "Central Station", "Givat Ram", "Nayot", "Kiriat HaYovel"],
+      "distance": 180,
+      "duration": 32,
+      "frequency": 12
+    },
+    {
+      "name": "35",
+      "operator": "Superbus",
+      "origin": "Malha Mall",
+      "destination": "Bayit VeGan / Givat Ram",
+      "via": ["Ruppin", "National Library", "Kiryat HaMemshala"],
+      "distance": 320,
+      "duration": 25,
+      "frequency": 20
+    },
+    {
+      "name": "42",
+      "operator": "Extra",
+      "origin": "Mount Scopus Campus",
+      "destination": "Hadassah Ein Kerem",
+      "via": ["Begin Blvd", "Givat Ram Balfour", "Nayot", "Malha"],
+      "distance": 180,
+      "duration": 28,
+      "frequency": 15
+    },
+    {
+      "name": "66",
+      "operator": "Extra",
+      "origin": "Pisgat Ze'ev",
+      "destination": "Givat Ram (Hi-Tech Terminal)",
+      "via": ["Shuafat", "Ammunition Hill", "Central Station", "Safra Campus"],
+      "distance": 180,
+      "duration": 35,
+      "frequency": 12
+    },
+    {
+      "name": "68",
+      "operator": "Extra",
+      "origin": "Mount Scopus Campus",
+      "destination": "Givat Ram Campus (Hi-Tech Terminal)",
+      "via": ["French Hill", "Bar-Ilan", "Central Station", "Balfour", "Life Sciences", "Zweig"],
+      "distance": 120,
+      "duration": 24,
+      "frequency": 8
+    },
+    {
+      "name": "69",
+      "operator": "Extra",
+      "origin": "Mount Scopus Campus",
+      "destination": "Givat Ram (Hi-Tech Terminal)",
+      "via": ["Begin Blvd Express", "Givat Ram Hi-Tech"],
+      "distance": 450,
+      "duration": 20,
+      "frequency": 15
+    },
+    {
+      "name": "100",
+      "operator": "Tnufa",
+      "origin": "Shapir Park & Ride",
+      "destination": "Givat Ram / Government Complex",
+      "via": ["Highway 1", "Sakharov", "Balfour", "Zweig", "Hi-Tech"],
+      "distance": 180,
+      "duration": 40,
+      "frequency": 15
+    },
+    {
+      "name": "504",
+      "operator": "Tnufa",
+      "origin": "Beit Shemesh",
+      "destination": "Givat Ram (Hi-Tech Terminal)",
+      "via": ["Highway 38", "Highway 1", "Balfour", "Hi-Tech"],
+      "distance": 180,
+      "duration": 45,
+      "frequency": 25
+    }
+  ],
+  "c_bus_lines": [
+    ["68", 120, 24, 8],
+    ["7", 180, 26, 10],
+    ["9", 180, 18, 12],
+    ["14", 180, 22, 10],
+    ["69", 450, 20, 15],
+    ["16", 280, 20, 20],
+    ["35", 320, 25, 20],
+    ["42", 180, 28, 15],
+    ["19", 180, 32, 12],
+    ["66", 180, 35, 12],
+    ["100", 180, 40, 15],
+    ["504", 180, 45, 25]
+  ]
+}
