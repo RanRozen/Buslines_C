@@ -27,7 +27,7 @@ except ImportError:
                 return True
 
     pytest = _MockPytest()
-from bus_binding import quick_sort, DISTANCE, DURATION, FREQUENCY
+from bus_binding import bubble_sort, quick_sort, DISTANCE, DURATION, FREQUENCY
 
 # Sample realistic bus data for testing
 SAMPLE_BUSES = [
@@ -182,6 +182,104 @@ def test_edge_case_integer_overflow():
     overflow_val = 2147483648  # 2^31
     with pytest.raises(OverflowError, match="does not fit in a C int"):
         quick_sort([("68", overflow_val, 24, 8)], DISTANCE)
+
+
+# ==============================================================================
+# Bubble Sort by Name Functionality & Edge Cases
+# ==============================================================================
+
+def test_bubble_sort_by_name():
+    """Verify that bus_bubble_sort orders buses lexicographically by name (strcmp)."""
+    unsorted = [
+        ("9a", 300, 18, 12),
+        ("68", 280, 24, 8),
+        ("14a", 180, 22, 10),
+        ("7", 150, 26, 10),
+        ("14", 200, 20, 10),
+    ]
+    sorted_buses = bubble_sort(unsorted)
+    names = [b[0] for b in sorted_buses]
+    assert names == ["14", "14a", "68", "7", "9a"]
+    assert set(sorted_buses) == set(unsorted)
+
+
+def test_bubble_sort_already_sorted():
+    """Edge Case: Already sorted list by name should remain unchanged."""
+    already_sorted = [
+        ("alice", 100, 15, 10),
+        ("charlie", 200, 20, 12),
+        ("dan", 300, 25, 15),
+    ]
+    assert bubble_sort(already_sorted) == already_sorted
+
+
+def test_bubble_sort_reverse_sorted():
+    """Edge Case: Reverse-sorted list by name sorts into ascending ASCII order."""
+    reverse_sorted = [
+        ("dan", 300, 25, 15),
+        ("charlie", 200, 20, 12),
+        ("alice", 100, 15, 10),
+    ]
+    expected = [
+        ("alice", 100, 15, 10),
+        ("charlie", 200, 20, 12),
+        ("dan", 300, 25, 15),
+    ]
+    assert bubble_sort(reverse_sorted) == expected
+
+
+def test_bubble_sort_identical_names_ties():
+    """Edge Case: Duplicate bus names preserve all tuples and associated metrics."""
+    ties = [
+        ("68", 280, 24, 8),
+        ("14", 180, 22, 10),
+        ("68", 120, 20, 6),
+    ]
+    sorted_buses = bubble_sort(ties)
+    assert [b[0] for b in sorted_buses] == ["14", "68", "68"]
+    assert set(sorted_buses) == set(ties)
+
+
+def test_bubble_sort_empty_list():
+    """Edge Case: Empty list returns empty list safely without calling C."""
+    assert bubble_sort([]) == []
+
+
+def test_bubble_sort_single_element():
+    """Edge Case: Single-element list returns unchanged."""
+    single = [("68", 120, 24, 8)]
+    assert bubble_sort(single) == single
+
+
+def test_bubble_sort_two_elements_reversed():
+    """Edge Case: Minimal two-element swap by name."""
+    two_buses = [("z9", 200, 30, 10), ("a1", 100, 20, 5)]
+    assert bubble_sort(two_buses) == [("a1", 100, 20, 5), ("z9", 200, 30, 10)]
+
+
+def test_edge_case_empty_bus_name():
+    """Edge Case: Empty string bus name must raise ValueError in both sorts."""
+    with pytest.raises(ValueError, match="non-empty"):
+        bubble_sort([("", 100, 20, 10)])
+    with pytest.raises(ValueError, match="non-empty"):
+        quick_sort([("", 100, 20, 10)], DURATION)
+
+
+def test_edge_case_invalid_bus_name_chars():
+    """Edge Case: Uppercase, spaces, symbols, and non-ASCII chars must raise ValueError."""
+    for bad_name in ("Bus68", "14 a", "14-a", "68!", "קו7"):
+        with pytest.raises(ValueError, match="ASCII lowercase letters and digits"):
+            bubble_sort([(bad_name, 100, 20, 10)])
+        with pytest.raises(ValueError, match="ASCII lowercase letters and digits"):
+            quick_sort([(bad_name, 100, 20, 10)], DISTANCE)
+
+
+def test_bubble_sort_invalid_name_type_and_length():
+    """Edge Case: Non-string or >= 21 byte name rejected in bubble_sort."""
+    with pytest.raises(TypeError, match="bus name must be a str"):
+        bubble_sort([(68, 120, 24, 8)])
+    with pytest.raises(ValueError, match="must be shorter than 21 bytes"):
+        bubble_sort([("a" * 21, 100, 20, 10)])
 
 
 # ==============================================================================
