@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > Bonus Project for Practical Algorithms in C/C++ (67315), Winter 2026–2027.  
-> Implements high-performance C sorting, Python `ctypes` bindings, standalone text memory visualizations for both Quick Sort and Bubble Sort, and a fault-tolerant Moovit-style transit router focused on the Edmond J. Safra (Givat Ram) Campus in Jerusalem.
+> Implements high-performance C sorting, Python `ctypes` bindings, standalone text memory visualizations for both Quick Sort and Bubble Sort, a C-level fault-tolerant backup cache, and an interactive Hebrew RTL Moovit-style Web Map UI focused on the Edmond J. Safra (Givat Ram) Campus in Jerusalem.
 
 ---
 
@@ -12,11 +12,12 @@
 - [Exercise Implementation](#exercise-implementation)
   - [Part A: Python Bindings (Mandatory)](#part-a-python-bindings-mandatory)
   - [Part B: Memory Pointer Visualizations (Elective)](#part-b-memory-pointer-visualizations-elective)
-  - [Part C: Bonus Extension – Real-Time Transit Routing (Elective)](#part-c-bonus-extension--real-time-transit-routing-elective)
+  - [Part C: Bonus Extension – Moovit-Style Web Map UI & Fault-Tolerant Routing (Elective)](#part-c-bonus-extension--moovit-style-web-map-ui--fault-tolerant-routing-elective)
 - [Data Metrics & Domain Model](#data-metrics--domain-model)
 - [Project Files & Component Roles](#project-files--component-roles)
 - [Testing & Test Coverage](#testing--test-coverage)
-  - [Python Automated Test Suite (26 Tests)](#python-automated-test-suite-26-tests)
+  - [Python Binding Tests (26 Tests)](#python-binding-tests-26-tests)
+  - [Stage 1 Web & Routing Tests (12 Tests)](#stage-1-web--routing-tests-12-tests)
   - [C Standalone Test Suite (8 Tests)](#c-standalone-test-suite-8-tests)
 - [How to Run](#how-to-run)
 - [Git Repository](#git-repository)
@@ -28,8 +29,15 @@
 
 ```
 +-----------------------------------------------------------------------------------+
-|                              HIGH-LEVEL CLIENT LAYER                              |
-|   simulate_routing.py (Moovit-style router)   |   transit_loader.py (Query CLI)   |
+|                         WEB UI & HIGH-LEVEL CLIENT LAYER                          |
+|  Hebrew RTL Leaflet/OSM Web UI (templates/index.html, static/style.css, app.js)   |
+|  Flask API Server (web_app.py)  |  CLI Tools (simulate_routing.py, transit_loader)|
++-----------------------------------------+-----------------------------------------+
+                                          |
+                                          v
++-----------------------------------------------------------------------------------+
+|                     MODULAR TRANSIT & C-ROUTING ENGINE LAYER                      |
+|  transit_provider.py (Local GTFS & Graph) | route_engine.py (Chaining & Dedup)    |
 +-----------------------------------------+-----------------------------------------+
                                           |
                                           v
@@ -61,13 +69,13 @@
 ## Exercise Implementation
 
 ### Part A: Python Bindings (Mandatory)
-* **Goal**: Call the original Exercise 2 C sorting functions directly from Python without modifying the C sorting algorithms or re-implementing them in Python.
+* **Goal**: Call the original Exercise 2 C sorting functions directly from Python without modifying the C sorting algorithms or re-implementing sorting in Python or JavaScript.
 * **Mechanism**: Uses Python's built-in `ctypes` module to load `libbus.so` and expose both native C sorts:
   * `quick_sort(buses_list, sort_type)` wrapping `bus_quick_sort(BusLine *start, BusLine *end, SortType sort_type)` for sorting by `DISTANCE`, `DURATION`, or `FREQUENCY`.
   * `bubble_sort(buses_list)` wrapping `bus_bubble_sort(BusLine *start, BusLine *end)` for lexicographical sorting by line `name` (`strcmp`).
 * **Type Safety & Memory Translation**:
   * Mirrors the C `BusLine` struct using `ctypes.Structure` with exact memory alignment (`sizeof(BusLine) == 36` bytes).
-  * Explicitly configures `argtypes` and `restype` for both `bus_quick_sort` and `bus_bubble_sort` to prevent undefined behavior or memory corruption.
+  * Explicitly configures `argtypes` and `restype` for both `bus_quick_sort` and `bus_bubble_sort`.
   * Computes inclusive `[start, end]` pointer boundaries (`&array[0]` and `&array[len - 1]`) matching `sort_bus_lines.c`.
   * Validates every bus name strictly as a non-empty ASCII string containing only lowercase letters and digits (`[a-z0-9]`) shorter than `21` bytes (`NAME_LEN`), and validates numeric fields as strict 32-bit signed C integers (rejecting `bool` and `float`).
 * **Included in**: `bus_binding.py`, `sort_bus_lines.c`, `sort_bus_lines.h`, `test_bus_binding.py`.
@@ -79,34 +87,43 @@
   * Tracks `start`, `end` (inclusive), `pivot`, `i`, and `j` across partition comparisons, swaps, and recursive sub-ranges, plus `NULL` and empty-range edge cases.
 * **Bubble Sort Trace (`visualize_bus_bubble_sort.c`)**:
   * Written using pointer arithmetic only (no `[]` subscripting in the sorting and inspection loops), faithfully mirroring `bus_bubble_sort` in `sort_bus_lines.c`.
-  * Tracks `start`, `end` (inclusive), `last` (outer pass boundary), `ptr`, and `ptr + 1` with `+36` / `-36` byte stride annotations.
-  * Displays every `strcmp(ptr->name, (ptr + 1)->name)` result, explicit swap events with cell addresses, array state before/after each swap, already-sorted pass behavior, and the exact line-5 `start == NULL || end == NULL || start >= end` guard.
+  * Tracks `start`, `end` (inclusive), `last`, `ptr`, and `ptr + 1` with `+36` / `-36` byte stride annotations, `strcmp` results, explicit swap events, array state before/after swaps, and the exact line-5 `start == NULL || end == NULL || start >= end` guard.
 * **Included in**: `visualize_bus_quick_sort.c`, `visualize_bus_bubble_sort.c`.
 
-### Part C: Bonus Extension – Real-Time Transit Routing (Elective)
-* **Goal**: Build a fault-tolerant, Moovit-style routing prototype for public transit lines serving the **Hebrew University Edmond J. Safra (Givat Ram)** campus in Jerusalem.
-* **Key Components**:
-  * **C-Level In-Memory Cache**: Implements a fixed-size C snapshot buffer (`bus_cache.c`, capacity `64` entries) with atomic validation — invalid or corrupted network snapshots are rejected while preserving the last valid snapshot in memory.
-  * **Network Drop Fallback**: `simulate_routing.py` polls live transit data, writes valid updates to the C cache via `cache_binding.py`, and seamlessly falls back to the cached C snapshot whenever a simulated network drop (`ConnectionError`) occurs.
-  * **Real Jerusalem / Givat Ram GTFS Dataset**: `jerusalem_givat_ram_transit.json` stores `10` real stops (official GTFS stop IDs and GPS coordinates around Safra Campus) and `12` real bus lines, pre-structured with C-compatible arrays for direct ingestion into `bus_binding.quick_sort`.
-  * **Query & Benchmark Utility**: `transit_loader.py` demonstrates stop-level lookup (e.g., Stop `4190` Entrance Terminal, Stop `1302` Zweig Dorms) and C sorting across `DURATION`, `DISTANCE`, and `FREQUENCY`.
-* **Included in**: `bus_cache.c`, `bus_cache.h`, `cache_binding.py`, `simulate_routing.py`, `transit_loader.py`, `jerusalem_givat_ram_transit.json`.
+### Part C: Bonus Extension – Moovit-Style Web Map UI & Fault-Tolerant Routing (Elective)
+* **Goal**: Build an interactive, C-powered Hebrew RTL transit application and fault-tolerant cache architecture serving the **Hebrew University Edmond J. Safra (Givat Ram)** campus in Jerusalem.
+* **Interactive Hebrew RTL Web Map UI (Stage 1 — Local GTFS Data, Leaflet.js + OpenStreetMap):**
+  * **Compact Location Toolbar**: Slim header with `הפעלת GPS` (`navigator.geolocation`) and `מיקום ידני במפה` (single map click), auto-syncing the user map marker, nearest-stop Haversine distances, and the Route Planner origin, plus a `מנוע C` pill displaying the last executed C sort function on hover and detailed `[C Engine]` diagnostics in DevTools Console.
+  * **Tab 1 — `מסלול` (Route Planner)**:
+    * Generates direct and clean non-cyclic 1-transfer chained routes (`line_b != line_a`, zero revisited stops, transfer walks `<= 300 m`) using a local stop-to-stop transit graph built over the 10 real Givat Ram stops.
+    * Aggregates chained metrics (`DURATION` = exact sum of walk + wait + ride legs; `DISTANCE` = total walking meters; `FREQUENCY` = bottleneck `max()` headway), assigns deterministic C-safe IDs (`r0`, `r1`, ...), and ranks all candidates exclusively in C via `bus_quick_sort()`.
+    * Displays at most **5 routes** (`MAX_DISPLAY_ROUTES = 5`), guarantees a **walking-only route** (`הליכה בלבד`) inside the top 5 whenever direct distance is under **1.5 km** (`MAX_WALK_ONLY_METERS = 1500`), draws dashed walking and color-coded bus polylines on Leaflet, and includes a silent backend `waypoints` scaffold for future intermediate stops.
+  * **Tab 2 — `קווים` (5 Nearby Color-Coded Stops — Grouped & Flat Views)**:
+    * Selects the **5 nearest stops** (`DEFAULT_NEARBY_STOPS_COUNT = 5`) via C `bus_quick_sort(DISTANCE)` and assigns 5 high-contrast colors (`#1D4ED8`, `#DC2626`, `#15803D`, `#CA8A04`, `#111827`) consistently across filter chips, bold white-ringed map pins, group headers, and flat cards.
+    * Provides two inline SVG view-toggle icons flanking `קווים`: **Grouped View** (collapsible stop cards) and **Flat / Individual View** (unified C-sorted list with **sort-aware smart deduplication**, showing each bus line once at its best active stop and dynamically re-evaluating when any color filter chip is toggled).
+    * Supports all **4 C sorting criteria** (`זמן נסיעה`, `מרחק`, `תדירות`, `שם קו`) via `bus_quick_sort()` and `bus_bubble_sort()`.
+  * **Tab 3 — `תחנה` (Single Stop Explorer)**:
+    * Synchronizes map-marker clicks, a live Hebrew/English/stop-code search input, and a **viewport-aware dropdown** (`map.getBounds()` updated on `moveend`/`zoomend`, with graceful fallback when panned away from stops), supporting all 4 C sort criteria.
+* **C-Level In-Memory Cache & CLI Utilities**:
+  * Fixed-size C snapshot buffer (`bus_cache.c`, capacity `64` entries) with atomic validation preserving the last valid snapshot on network drops (`simulate_routing.py`, `cache_binding.py`).
+  * Real Jerusalem / Givat Ram GTFS dataset (`jerusalem_givat_ram_transit.json`: `10` real stops, `12` real lines) and `transit_loader.py` CLI benchmark.
+* **Included in**: `web_app.py`, `route_engine.py`, `transit_provider.py`, `templates/index.html`, `static/style.css`, `static/app.js`, `requirements.txt`, `test_web_routing.py`, `bus_cache.c`, `bus_cache.h`, `cache_binding.py`, `simulate_routing.py`, `transit_loader.py`, `jerusalem_givat_ram_transit.json`.
 
 ---
 
 ## Data Metrics & Domain Model
 
-Each bus line in the system is represented by four core transit fields:
+Each bus line or candidate route passed into `libbus.so` maps to the four `BusLine` struct fields:
 
 | Metric | C Data Type | Exercise 2 CLI Range (`main.c`) | Python Binding Validation (`bus_binding.py`) | Unit | Semantic Meaning |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`name`** | `char[21]` | `[a-z0-9]`, len <= 20 | Non-empty ASCII `[a-z0-9]`, len < 21 | String | Official line identifier (e.g., `"68"`, `"14"`, `"9"`, `"7"`, `"69"`). |
-| **`distance`** | `int` | `0` to `1000` | Signed 32-bit C `int` (strict `int`) | Meters | Walking distance from user/campus origin to the boarding stop. |
-| **`duration`** | `int` | `10` to `100` | Signed 32-bit C `int` (strict `int`) | Minutes | Estimated trip duration to the destination. |
-| **`frequency`** | `int` | `1` to `50` | Signed 32-bit C `int` (strict `int`) | Minutes | Headway interval between consecutive departures. |
+| **`name`** | `char[21]` | `[a-z0-9]`, len <= 20 | Non-empty ASCII `[a-z0-9]`, len < 21 | String | Official bus line ID (e.g., `"68"`, `"14"`) or C-safe route/stop token (`"r0"`, `"f0"`, `"s0"`). |
+| **`distance`** | `int` | `0` to `1000` | Signed 32-bit C `int` (strict `int`) | Meters | Line distance (Mode A / Grouped) or real Haversine walking distance (Route Planner / Flat View). |
+| **`duration`** | `int` | `10` to `100` | Signed 32-bit C `int` (strict `int`) | Minutes | Bus trip duration or chained multi-leg total duration (`walk + wait + ride`). |
+| **`frequency`** | `int` | `1` to `50` | Signed 32-bit C `int` (strict `int`) | Minutes | Line headway interval or bottleneck `max()` headway (`0` for walking-only routes). |
 
 > [!IMPORTANT]
-> **Design Choice — Numeric Bounds in `bus_binding.py`:** While `main.c` enforces Exercise 2's strict CLI ranges (`distance` in `[0, 1000]`, `duration` in `[10, 100]`, `frequency` in `[1, 50]`), `bus_binding.py` intentionally validates numeric fields at full **32-bit signed C `int` bounds** (`-2147483648` to `2147483647`) while rejecting `bool` and `float`. This allows real-time transit extensions (such as live ETAs under 10 minutes or walking distances over 1000 meters) to sort cleanly through `libbus.so` without altering Exercise 2's C logic.
+> **Design Choice — Numeric Bounds in `bus_binding.py`:** While `main.c` enforces Exercise 2's strict CLI ranges (`distance` in `[0, 1000]`, `duration` in `[10, 100]`, `frequency` in `[1, 50]`), `bus_binding.py` intentionally validates numeric fields at full **32-bit signed C `int` bounds** (`-2147483648` to `2147483647`) while rejecting `bool` and `float`. This allows real-world transit metrics (e.g., walking distances `> 1000 m`, ETAs `< 10 min`, or `frequency = 0` for walking-only routes) to sort cleanly through `libbus.so` without altering Exercise 2's C logic.
 
 ---
 
@@ -114,63 +131,43 @@ Each bus line in the system is represented by four core transit fields:
 
 | Category | File | Role |
 | :--- | :--- | :--- |
-| **Base C Layer (Ex2)** | `sort_bus_lines.h` | Declares `BusLine`, `SortType`, `bus_bubble_sort`, `bus_quick_sort`, and `partition`. |
-| **Base C Layer (Ex2)** | `sort_bus_lines.c` | Original pointer-based implementations of `bus_bubble_sort`, `partition`, and `bus_quick_sort` (unmodified). |
+| **Base C Layer (Ex2)** | `sort_bus_lines.h` / `sort_bus_lines.c` | Original `BusLine`, `SortType`, `bus_bubble_sort`, `partition`, and `bus_quick_sort` (unmodified). |
 | **Base C Layer (Ex2)** | `test_bus_lines.h` / `test_bus_lines.c` | Native C verification predicates for sort order and element preservation (`is_equal`). |
 | **Base C Layer (Ex2)** | `main.c` | Original Exercise 2 CLI runner and 8-test native C harness (unmodified). |
 | **Part A Binding & Tests** | `bus_binding.py` | `ctypes` wrapper exposing `quick_sort` and `bubble_sort` from `libbus.so` with strict input validation. |
-| **Part A Binding & Tests** | `test_bus_binding.py` | Automated Python test suite (`26` test cases; runs via `pytest` or standalone Python). |
+| **Part A Binding & Tests** | `test_bus_binding.py` | Automated C-binding unit test suite (`26` test cases; runs via `pytest` or standalone Python). |
 | **Part B Visualizations** | `visualize_bus_quick_sort.c` | Standalone C99 pointer trace for `bus_quick_sort` and `partition`. |
 | **Part B Visualizations** | `visualize_bus_bubble_sort.c` | Standalone C99 pointer-arithmetic-only trace for `bus_bubble_sort`. |
-| **Part C Extension** | `bus_cache.h` / `bus_cache.c` | Fixed-size (`64`-entry) C in-memory cache library (`libbuscache.so`) with atomic snapshot rejection. |
-| **Part C Extension** | `cache_binding.py` | `ctypes` wrapper exposing `init_cache`, `update_cache_from_network`, and `get_cached_buses`. |
-| **Part C Extension** | `jerusalem_givat_ram_transit.json` | Real Jerusalem / Givat Ram GTFS dataset (`10` bus stops, `12` bus lines, C-ready arrays). |
-| **Part C Extension** | `simulate_routing.py` | Moovit-style real-time simulation with live polling, network-drop cache fallback, and C duration sorting. |
-| **Part C Extension** | `transit_loader.py` | CLI utility querying stops from the JSON dataset and demonstrating C sorting across all criteria. |
+| **Part C Web UI & Engine** | `transit_provider.py` | Modular `TransitProvider` interface + `LocalTransitProvider` (Haversine math, read-only GTFS loader, local route graph). |
+| **Part C Web UI & Engine** | `route_engine.py` | C-sorting orchestrator for `מסלול` (Top 5, `< 1500m` walk-only, chained routes), `קווים` (5-stop grouped + smart-deduped flat), and `תחנה`. |
+| **Part C Web UI & Engine** | `web_app.py` | Flask server exposing `/`, `/api/stops`, `/api/nearby/lines`, `/api/stop/<stop_id>/lines`, and `/api/routes`. |
+| **Part C Web UI & Engine** | `templates/index.html`, `static/style.css`, `static/app.js` | Compact Hebrew RTL 3-tab Moovit-style Leaflet.js + OpenStreetMap web interface. |
+| **Part C Web UI & Engine** | `requirements.txt` | Python dependency manifest (`flask>=3.0.0`). |
+| **Part C Web UI & Engine** | `test_web_routing.py` | Automated Stage 1 web, routing, deduplication, and API test suite (`12` test cases). |
+| **Part C Cache & CLI** | `bus_cache.h` / `bus_cache.c` / `cache_binding.py` | Fixed-size (`64`-entry) C in-memory cache (`libbuscache.so`) and `ctypes` wrapper. |
+| **Part C Cache & CLI** | `jerusalem_givat_ram_transit.json` | Real Jerusalem / Givat Ram GTFS dataset (`10` bus stops, `12` bus lines, C-ready arrays). |
+| **Part C Cache & CLI** | `simulate_routing.py` / `transit_loader.py` | CLI network-drop fallback simulator and JSON C-sort query utility. |
 
 ---
 
 ## Testing & Test Coverage
 
-### Python Automated Test Suite (26 Tests)
-`test_bus_binding.py` validates both `quick_sort` and `bubble_sort` across four testing tiers:
+Total automated tests: **46 passing tests** (`38` Python tests + `8` native C tests).
 
-#### Tier 1: Quick Sort Functional Correctness (4 Tests)
-* `test_sort_by_distance`: Verifies ascending sort by distance (`120 -> 180 -> 280 -> 350`).
-* `test_sort_by_duration`: Verifies ascending sort by duration (`18 -> 22 -> 24 -> 32`).
-* `test_sort_by_frequency`: Verifies ascending sort by frequency (`6 -> 8 -> 10 -> 12`).
-* `test_data_preservation`: Confirms all elements and tuple fields remain intact after C sorting.
+### Python Binding Tests (`test_bus_binding.py` — 26 Tests)
+* **Tier 1 — Quick Sort Functional Correctness (4 Tests):** `distance`, `duration`, `frequency`, and full tuple preservation.
+* **Tier 2 — Quick Sort Structural Edge Cases (6 Tests):** empty list, single element, two reversed elements, already sorted, reverse sorted, identical keys/ties.
+* **Tier 3 — Bubble Sort by Name & Edge Cases (7 Tests):** lexicographical `strcmp` alphanumeric ordering, already/reverse sorted, duplicate names, empty, single element, two reversed elements.
+* **Tier 4 — Type Safety, Name Validation & C Boundary Protection (9 Tests):** invalid sort type, non-string name, `>= 21`-byte name buffer protection, `float`/`bool` rejection, 32-bit signed C `int` overflow, empty name, invalid non-`[a-z0-9]` characters.
 
-#### Tier 2: Quick Sort Structural & Partition Edge Cases (6 Tests)
-* `test_edge_case_empty_list`: Empty input `[]` returns `[]` safely without invoking C.
-* `test_edge_case_single_element`: Single-element list returns unchanged.
-* `test_edge_case_two_elements_reversed`: Minimal 2-element reversal `[b, a] -> [a, b]`.
-* `test_edge_case_already_sorted`: Already-ordered input leaves the array in identical sorted order.
-* `test_edge_case_reverse_sorted`: Strictly descending input (worst-case Lomuto partition).
-* `test_edge_case_identical_values_ties`: Multiple lines with identical sort keys preserve all tuples.
+### Stage 1 Web & Routing Tests (`test_web_routing.py` — 12 Tests)
+* **Proximity & Single-Stop Sorting (3 Tests):** Haversine distance & `~80 m/min` walking estimates; all 4 C sorts in `תחנה`; separate user walking distance header without overwriting line distance.
+* **Chained Route Aggregation & C Ranking (4 Tests):** exact chained duration math (`10 + 30 + 15 + 5 = 60 min`), multi-walk meter summation & `max()` bottleneck frequency, deterministic C-safe route IDs (`r0..rN`) + `NAME` sort rejection in Route Planner, and non-cyclic 1-transfer filtering (`line_b != line_a`, zero revisited stops, transfer walk `<= 300 m`).
+* **Top 5 Limit, Walking-Only Guarantee & Waypoints (2 Tests):** `< 1500 m` guarantees walking-only route inside top 5 across all 3 numeric sort keys (including 5th-slot fallback on `distance` sort); `>= 1500 m` excludes walking-only route; silent `waypoints` scaffold accepted.
+* **Nearby 5-Stop Grouped & Smart-Deduped Flat View (2 Tests):** verifies the exact 5 high-contrast colors (`#1D4ED8`, `#DC2626`, `#15803D`, `#CA8A04`, `#111827`), C-sorted grouped view, sort-aware smart deduplication (1 entry per bus line), real walking-distance C sort on `distance`, and dynamic promotion of the next-best stop when toggling off a chip via `stop_ids`.
+* **Flask API & Hebrew RTL HTML Checks (1 Test):** validates `/`, `/api/stops`, `/api/nearby/lines` (all 4 sorts + `view=flat` + `stop_ids`), `/api/stop/<id>/lines`, `/api/routes`, and 400/404 error responses.
 
-#### Tier 3: Bubble Sort by Name & Edge Cases (7 Tests)
-* `test_bubble_sort_by_name`: Verifies lexicographical `strcmp` ordering on alphanumeric line names (`["14", "14a", "68", "7", "9a"]`) and full tuple preservation.
-* `test_bubble_sort_already_sorted`: Already-sorted names remain unchanged.
-* `test_bubble_sort_reverse_sorted`: Reverse-sorted names sort into ascending ASCII order.
-* `test_bubble_sort_identical_names_ties`: Duplicate line names retain all tuples and metrics.
-* `test_bubble_sort_empty_list`: Empty input `[]` returns `[]` safely.
-* `test_bubble_sort_single_element`: Single-element list returns unchanged.
-* `test_bubble_sort_two_elements_reversed`: Minimal 2-element swap by name.
-
-#### Tier 4: Type Safety, Name Validation & C Boundary Protection (9 Tests)
-* `test_edge_case_invalid_sort_type`: Sort code outside `(0, 1, 2)` raises `ValueError`.
-* `test_edge_case_invalid_bus_name_type`: Non-string name raises `TypeError` in `quick_sort`.
-* `test_edge_case_bus_name_too_long`: Name `>= 21` bytes raises `ValueError` before C buffer overflow.
-* `test_edge_case_float_rejected`: `float` metric raises `TypeError`.
-* `test_edge_case_boolean_rejected`: `bool` metric raises `TypeError`.
-* `test_edge_case_integer_overflow`: Values exceeding signed 32-bit C `int` limits (`2^31`) raise `OverflowError`.
-* `test_edge_case_empty_bus_name`: Empty string `""` raises `ValueError` in both `bubble_sort` and `quick_sort`.
-* `test_edge_case_invalid_bus_name_chars`: Uppercase, spaces, symbols, and non-ASCII characters raise `ValueError` in both sorts.
-* `test_bubble_sort_invalid_name_type_and_length`: Non-string (`TypeError`) and `>= 21`-byte (`ValueError`) names rejected in `bubble_sort`.
-
-### C Standalone Test Suite (8 Tests)
-The Exercise 2 test harness in `main.c` (`sort_lines.exe test`) executes 8 native C checks:
+### C Standalone Test Suite (`main.c` — 8 Tests)
 * **Tests 1, 3, 5, 7**: Order verification after sorting by `distance`, `duration`, `frequency`, and `name`.
 * **Tests 2, 4, 6, 8**: Multiset preservation verification via `is_equal()` after each sort mode.
 
@@ -179,7 +176,7 @@ The Exercise 2 test harness in `main.c` (`sort_lines.exe test`) executes 8 nativ
 ## How to Run
 
 > [!WARNING]
-> All C shared libraries (`libbus.so`, `libbuscache.so`) must be compiled in the project root directory before running the Python scripts or automated tests. All C targets compile cleanly with zero warnings under strict C99 flags (`-std=c99 -Wall -Wextra -Wvla`).
+> All C shared libraries (`libbus.so`, `libbuscache.so`) must be compiled in the project root directory before launching the web app or running Python tests. All C targets compile cleanly with zero warnings under strict C99 flags (`-std=c99 -Wall -Wextra -Wvla`).
 
 ### 1. Compile C Shared Libraries (Windows / GCC)
 ```powershell
@@ -187,41 +184,39 @@ gcc -std=c99 -Wall -Wextra -Wvla -shared -fPIC sort_bus_lines.c -o libbus.so
 gcc -std=c99 -Wall -Wextra -Wvla -shared -fPIC bus_cache.c -o libbuscache.so
 ```
 
-### 2. Run Automated Python Tests (26 Tests)
-Run with `pytest` or directly with standard Python:
+### 2. Install Python Web Dependency & Launch the Moovit-Style Web UI
 ```powershell
-pytest test_bus_binding.py
-# or (no external dependencies required)
+pip install -r requirements.txt
+python web_app.py
+```
+Open **http://127.0.0.1:5000** in your browser.
+
+### 3. Run All Automated Python Tests (38 Tests)
+```powershell
 python test_bus_binding.py
+python test_web_routing.py
+# or with pytest:
+pytest test_bus_binding.py test_web_routing.py
 ```
 
-### 3. Run Real-Time Routing Simulation & Transit Loader (Part C)
+### 4. Run CLI Routing Simulation & Transit Loader
 ```powershell
-# Moovit-style live feed + C cache fallback + C duration sort
 python simulate_routing.py
-
-# Query real Givat Ram stops and sort by duration, distance, and frequency
 python transit_loader.py
 ```
 
-### 4. Compile & Run Memory Pointer Visualizations (Part B)
+### 5. Compile & Run Memory Pointer Visualizations (Part B)
 ```powershell
-# Bubble Sort pointer-arithmetic trace
 gcc -std=c99 -Wall -Wextra -Wvla visualize_bus_bubble_sort.c -o visualize_bus_bubble_sort.exe
 .\visualize_bus_bubble_sort.exe
 
-# Quick Sort & partition pointer trace
 gcc -std=c99 -Wall -Wextra -Wvla visualize_bus_quick_sort.c -o visualize_bus_quick_sort.exe
 .\visualize_bus_quick_sort.exe
 ```
 
-### 5. Compile & Run Native Exercise 2 C Test Suite (8 Tests)
+### 6. Compile & Run Native Exercise 2 C Test Suite (8 Tests)
 ```powershell
 gcc -std=c99 -Wall -Wextra -Wvla main.c sort_bus_lines.c test_bus_lines.c -o sort_lines.exe
-.\sort_lines.exe test
-```
-Example PowerShell piped input:
-```powershell
 "3`n68,120,24,8`n9,180,18,12`n14,180,22,10" | .\sort_lines.exe test
 ```
 
