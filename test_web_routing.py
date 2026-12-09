@@ -279,12 +279,13 @@ def test_flask_api_endpoints():
     stops_resp = client.get(f"/api/stops?lat={stop_1699['lat']}&lon={stop_1699['lon']}")
     assert stops_resp.status_code == 200
     stops_json = stops_resp.get_json()
-    assert len(stops_json["stops"]) == 10
-    assert stops_json["nearest_stop_id"] == "1699"
+    assert len(stops_json["stops"]) >= 10
+    assert stops_json["nearest_stop_id"] == stops_json["stops"][0]["stop_id"]
     stop_walks = [s["user_walk_distance_m"] for s in stops_json["stops"]]
     assert stop_walks == sorted(stop_walks)
 
     # Tab 2 (קווים): /api/nearby/lines across all 4 C sort modes
+    last_nearby_data = None
     for sort_key, expected_fn in (
         ("duration", "bus_quick_sort"),
         ("distance", "bus_quick_sort"),
@@ -296,6 +297,7 @@ def test_flask_api_endpoints():
         )
         assert n_resp.status_code == 200
         n_data = n_resp.get_json()
+        last_nearby_data = n_data
         assert n_data["c_function"] == expected_fn
         assert n_data["stops_count"] == DEFAULT_NEARBY_STOPS_COUNT
         assert len(n_data["groups"]) == DEFAULT_NEARBY_STOPS_COUNT
@@ -305,15 +307,17 @@ def test_flask_api_endpoints():
     assert client.get("/api/nearby/lines?view=invalid").status_code == 400
 
     # Tab 2 flat view + stop_ids filter (deduplicated per unique bus line)
+    chosen_ids = [g["stop"]["stop_id"] for g in last_nearby_data["groups"][:2]]
+    chosen_csv = ",".join(chosen_ids)
     flat_resp = client.get(
-        f"/api/nearby/lines?sort=name&view=flat&stop_ids=4190,1699&lat={stop_1699['lat']}&lon={stop_1699['lon']}"
+        f"/api/nearby/lines?sort=name&view=flat&stop_ids={chosen_csv}&lat={stop_1699['lat']}&lon={stop_1699['lon']}"
     )
     assert flat_resp.status_code == 200
     flat_data = flat_resp.get_json()
     assert flat_data["view"] == "flat"
     assert flat_data["c_function"] == "bus_bubble_sort"
     assert len(flat_data["flat_lines"]) > 0
-    assert {item["stop_id"] for item in flat_data["flat_lines"]} <= {"4190", "1699"}
+    assert {item["stop_id"] for item in flat_data["flat_lines"]} <= set(chosen_ids)
     # Explicitly empty stop_ids returns 0 flat lines
     empty_flat = client.get("/api/nearby/lines?sort=duration&view=flat&stop_ids=")
     assert empty_flat.status_code == 200

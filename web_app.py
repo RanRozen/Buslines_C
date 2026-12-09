@@ -12,25 +12,32 @@ Integrates:
 """
 
 import json
+import os
+from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
 
 from history_store import RouteHistoryStore
 from route_engine import (
     DEFAULT_NEARBY_STOPS_COUNT,
+    MAX_VIEWPORT_STOPS,
     get_nearby_stops_grouped_lines,
     get_sorted_stop_lines,
     get_stops_with_proximity,
     plan_routes,
 )
 from transit_provider import (
+    JERUSALEM_DB_FILE,
+    JerusalemSqliteProvider,
     LiveTransitProvider,
     SPOOFED_DEMO_GPS,
     check_gps_disruption,
 )
 
 app = Flask(__name__)
-provider = LiveTransitProvider()
+provider = (
+    JerusalemSqliteProvider() if JERUSALEM_DB_FILE.exists() else LiveTransitProvider()
+)
 history_store = RouteHistoryStore()
 
 
@@ -56,9 +63,34 @@ def _parse_optional_waypoints(raw_value):
     return parsed
 
 
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def _get_static_version():
+    """Return latest mtime across static/app.js and static/style.css for mobile cache-busting."""
+    mtimes = []
+    for fname in ("app.js", "style.css"):
+        fpath = STATIC_DIR / fname
+        if fpath.exists():
+            mtimes.append(int(fpath.stat().st_mtime))
+    return str(max(mtimes)) if mtimes else "1"
+
+
+@app.after_request
+def _add_cache_headers(response):
+    if request.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
+
+
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", static_version=_get_static_version())
+
+
+@app.route("/health")
+def health():
+    return jsonify({"status": "ok"}), 200
 
 
 @app.route("/api/historical/meta")
@@ -93,10 +125,29 @@ def api_stops():
     try:
         user_lat = _parse_optional_float(request.args.get("lat"), "lat")
         user_lon = _parse_optional_float(request.args.get("lon"), "lon")
+        min_lat = _parse_optional_float(request.args.get("min_lat"), "min_lat")
+        max_lat = _parse_optional_float(request.args.get("max_lat"), "max_lat")
+        min_lon = _parse_optional_float(request.args.get("min_lon"), "min_lon")
+        max_lon = _parse_optional_float(request.args.get("max_lon"), "max_lon")
+        query = request.args.get("q")
+        raw_limit = request.args.get("limit")
+        limit = int(raw_limit) if (raw_limit is not None and raw_limit != "") else MAX_VIEWPORT_STOPS
+        if limit <= 0 or limit > 1000:
+            raise ValueError("limit must be between 1 and 1000")
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    result = get_stops_with_proximity(provider, user_lat=user_lat, user_lon=user_lon)
+    result = get_stops_with_proximity(
+        provider,
+        user_lat=user_lat,
+        user_lon=user_lon,
+        min_lat=min_lat,
+        max_lat=max_lat,
+        min_lon=min_lon,
+        max_lon=max_lon,
+        query=query,
+        limit=limit,
+    )
     return jsonify(result)
 
 
@@ -240,4 +291,8 @@ def api_routes():
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=True)
+    env_port = os.environ.get("PORT")
+    if env_port:
+        app.run(host="0.0.0.0", port=int(env_port), debug=False)
+    else:
+        app.run(host="127.0.0.1", port=5000, debug=True)

@@ -1,235 +1,326 @@
-# Jerusalem Transit Routing & Bus-Line Sorting System
+# Jerusalem Transit Routing & C-Engine Bus Sorting System
+
+[קרא בעברית](#hebrew) | [Read in English](#english)
+
+| Resource | Link |
+| :--- | :--- |
+| **GitHub Repository** | [GitHub repository link goes here] |
+| **Project Presentation Video (2 min)** | [YouTube link goes here] |
+| **Live Web App (Vercel)** | [Live Vercel deployment link goes here] |
+
+---
+
+<a id="hebrew"></a>
+<div dir="rtl">
+
+## מערכת תכנון מסלולים ומיון תחבורה ציבורית בירושלים (מנוע C)
 
 > [!NOTE]
-> Bonus Project for Practical Algorithms in C/C++ (67315), Winter 2026–2027.  
-> Implements high-performance C sorting, Python `ctypes` bindings, standalone text memory visualizations for both Quick Sort and Bubble Sort, a C-level fault-tolerant backup cache, and an interactive Hebrew RTL Moovit-style Web Map UI focused on the Edmond J. Safra (Givat Ram) Campus in Jerusalem.
+> פרויקט בונוס בקורס **אלגוריתמים מעשיים ב-C/C++ (67315)**, חורף 2026–2027 (האוניברסיטה העברית).  
+> המערכת משלבת מנוע מיון מקורי ב-C99 (ללא שינוי בקובצי תרגיל 2), מעטפת Python (`ctypes`), המחשות זיכרון ומצביעים נפרדות, מטמון גיבוי ב-C (`libbuscache.so`), וממשק מפה אינטראקטיבי מלא בעברית (RTL) לכלל ירושלים כולל הרכבת הקלה (`כפיר`).
+
+### תוכן עניינים (עברית)
+
+- [סקירה כללית](#he-overview)
+- [איפה המיון ומנוע ה-C באים לידי ביטוי?](#he-c-engine)
+- [חלקי התרגיל (A, B, C) וכל הפיצ'רים במערכת](#he-features)
+- [מבנה הפרויקט](#he-structure)
+- [הרצה מקומית ופריסה ב-Vercel](#he-run-deploy)
+- [בדיקות אוטומטיות וכיסוי (66 בדיקות)](#he-tests)
 
 ---
 
-## Table of Contents
+<a id="he-overview"></a>
+### 1. סקירה כללית
 
-- [Project Architecture Map](#project-architecture-map)
-- [Exercise Implementation](#exercise-implementation)
-  - [Part A: Python Bindings (Mandatory)](#part-a-python-bindings-mandatory)
-  - [Part B: Memory Pointer Visualizations (Elective)](#part-b-memory-pointer-visualizations-elective)
-  - [Part C: Bonus Extension – Moovit-Style Web Map UI & Fault-Tolerant Routing (Elective)](#part-c-bonus-extension--moovit-style-web-map-ui--fault-tolerant-routing-elective)
-- [Data Metrics & Domain Model](#data-metrics--domain-model)
-- [Project Files & Component Roles](#project-files--component-roles)
-- [Testing & Test Coverage](#testing--test-coverage)
-  - [Python Binding Tests (26 Tests)](#python-binding-tests-26-tests)
-  - [Stage 1 Web & Routing Tests (12 Tests)](#stage-1-web--routing-tests-12-tests)
-  - [C Standalone Test Suite (8 Tests)](#c-standalone-test-suite-8-tests)
-- [How to Run](#how-to-run)
-- [Git Repository](#git-repository)
-- [Project Presentation Video](#project-presentation-video)
+האפליקציה מספקת חוויית ניווט בסגנון Moovit לכלל התחבורה הציבורית בירושלים — אוטובוסים והרכבת הקלה (`L1`, `L3`, `L4`) — על בסיס קובץ ה-GTFS הרשמי של משרד התחבורה (`jerusalem_transit.db`, בגודל `8.91 MB`) ועם גיבוי מובנה למסד נתונים מקומי של קמפוס גבעת רם (`jerusalem_givat_ram_transit.json`).
+
+העיקרון ההנדסי המרכזי של הפרויקט הוא ש-**100% ממיון הקווים, התחנות והמסלולים המוצגים למשתמש מתבצע ישירות בספריית ה-C המקורית (`libbus.so`)**, בעוד שכבת ה-Python וה-JavaScript אינה מממשת מחדש אלגוריתמי מיון. בנוסף, במצב לא מקוון ובמצב שיבוש GPS, הנתונים נטענים ונקראים דרך ספריית המטמון בשפת C (`libbuscache.so`).
 
 ---
 
-## Project Architecture Map
-
-```
-+-----------------------------------------------------------------------------------+
-|                         WEB UI & HIGH-LEVEL CLIENT LAYER                          |
-|  Hebrew RTL Leaflet/OSM Web UI (templates/index.html, static/style.css, app.js)   |
-|  Flask API Server (web_app.py)  |  CLI Tools (simulate_routing.py, transit_loader)|
-+-----------------------------------------+-----------------------------------------+
-                                          |
-                                          v
-+-----------------------------------------------------------------------------------+
-|                     MODULAR TRANSIT & C-ROUTING ENGINE LAYER                      |
-|  transit_provider.py (Local GTFS & Graph) | route_engine.py (Chaining & Dedup)    |
-+-----------------------------------------+-----------------------------------------+
-                                          |
-                                          v
-+-----------------------------------------------------------------------------------+
-|                             PYTHON CTYPES BINDING LAYER                           |
-|   bus_binding.py (quick_sort & bubble_sort)   |   cache_binding.py (Cache buffer) |
-+-----------------------------------------+-----------------------------------------+
-                                          |
-                        +-----------------+-----------------+
-                        | (ctypes CDLL)                     | (ctypes CDLL)
-                        v                                   v
-+---------------------------------------+ +-----------------------------------------+
-|        C SORT ENGINE (libbus.so)      | |       C CACHE ENGINE (libbuscache.so)   |
-| - bus_quick_sort (Dist / Dur / Freq)  | | - init_cache                            |
-| - partition (In-place pointer swap)   | | - update_cache_from_network             |
-| - bus_bubble_sort (Name via strcmp)   | | - get_cached_buses (Snapshot backup)    |
-+---------------------------------------+ +-----------------------------------------+
-                        ^
-                        | (Standalone educational traces; original C untouched)
-+-----------------------------------------------------------------------------------+
-|                        EDUCATIONAL POINTER TRACES (Standalone C)                  |
-|   visualize_bus_quick_sort.c (start, end, pivot, i, j)                            |
-|   visualize_bus_bubble_sort.c (start, end, last, ptr, ptr + 1; pointer math only) |
-+-----------------------------------------------------------------------------------+
-```
-
----
-
-## Exercise Implementation
-
-### Part A: Python Bindings (Mandatory)
-* **Goal**: Call the original Exercise 2 C sorting functions directly from Python without modifying the C sorting algorithms or re-implementing sorting in Python or JavaScript.
-* **Mechanism**: Uses Python's built-in `ctypes` module to load `libbus.so` and expose both native C sorts:
-  * `quick_sort(buses_list, sort_type)` wrapping `bus_quick_sort(BusLine *start, BusLine *end, SortType sort_type)` for sorting by `DISTANCE`, `DURATION`, or `FREQUENCY`.
-  * `bubble_sort(buses_list)` wrapping `bus_bubble_sort(BusLine *start, BusLine *end)` for lexicographical sorting by line `name` (`strcmp`).
-* **Type Safety & Memory Translation**:
-  * Mirrors the C `BusLine` struct using `ctypes.Structure` with exact memory alignment (`sizeof(BusLine) == 36` bytes).
-  * Explicitly configures `argtypes` and `restype` for both `bus_quick_sort` and `bus_bubble_sort`.
-  * Computes inclusive `[start, end]` pointer boundaries (`&array[0]` and `&array[len - 1]`) matching `sort_bus_lines.c`.
-  * Validates every bus name strictly as a non-empty ASCII string containing only lowercase letters and digits (`[a-z0-9]`) shorter than `21` bytes (`NAME_LEN`), and validates numeric fields as strict 32-bit signed C integers (rejecting `bool` and `float`).
-* **Included in**: `bus_binding.py`, `sort_bus_lines.c`, `sort_bus_lines.h`, `test_bus_binding.py`.
-
-### Part B: Memory Pointer Visualizations (Elective)
-* **Goal**: Provide standalone educational tools that illustrate pointer arithmetic and in-place memory swaps for both Exercise 2 sorting algorithms without modifying the original C source files.
-* **Quick Sort Trace (`visualize_bus_quick_sort.c`)**:
-  * Uses a matching `Cell` struct (`sizeof(Cell) == 36` bytes) with consecutive fake addresses starting at `0x1000` (`0x1000 + k * 36`).
-  * Tracks `start`, `end` (inclusive), `pivot`, `i`, and `j` across partition comparisons, swaps, and recursive sub-ranges, plus `NULL` and empty-range edge cases.
-* **Bubble Sort Trace (`visualize_bus_bubble_sort.c`)**:
-  * Written using pointer arithmetic only (no `[]` subscripting in the sorting and inspection loops), faithfully mirroring `bus_bubble_sort` in `sort_bus_lines.c`.
-  * Tracks `start`, `end` (inclusive), `last`, `ptr`, and `ptr + 1` with `+36` / `-36` byte stride annotations, `strcmp` results, explicit swap events, array state before/after swaps, and the exact line-5 `start == NULL || end == NULL || start >= end` guard.
-* **Included in**: `visualize_bus_quick_sort.c`, `visualize_bus_bubble_sort.c`.
-
-### Part C: Bonus Extension – Moovit-Style Web Map UI & Fault-Tolerant Routing (Elective)
-* **Goal**: Build an interactive, C-powered Hebrew RTL transit application and fault-tolerant cache architecture serving the **Hebrew University Edmond J. Safra (Givat Ram)** campus in Jerusalem.
-* **Interactive Hebrew RTL Web Map UI (Stage 1 — Local GTFS Data, Leaflet.js + OpenStreetMap):**
-  * **Compact Location Toolbar**: Slim header with `הפעלת GPS` (`navigator.geolocation`) and `מיקום ידני במפה` (single map click), auto-syncing the user map marker, nearest-stop Haversine distances, and the Route Planner origin, plus a `מנוע C` pill displaying the last executed C sort function on hover and detailed `[C Engine]` diagnostics in DevTools Console.
-  * **Tab 1 — `מסלול` (Route Planner)**:
-    * Generates direct and clean non-cyclic 1-transfer chained routes (`line_b != line_a`, zero revisited stops, transfer walks `<= 300 m`) using a local stop-to-stop transit graph built over the 10 real Givat Ram stops.
-    * Aggregates chained metrics (`DURATION` = exact sum of walk + wait + ride legs; `DISTANCE` = total walking meters; `FREQUENCY` = bottleneck `max()` headway), assigns deterministic C-safe IDs (`r0`, `r1`, ...), and ranks all candidates exclusively in C via `bus_quick_sort()`.
-    * Displays at most **5 routes** (`MAX_DISPLAY_ROUTES = 5`), guarantees a **walking-only route** (`הליכה בלבד`) inside the top 5 whenever direct distance is under **1.5 km** (`MAX_WALK_ONLY_METERS = 1500`), draws dashed walking and color-coded bus polylines on Leaflet, and includes a silent backend `waypoints` scaffold for future intermediate stops.
-  * **Tab 2 — `קווים` (5 Nearby Color-Coded Stops — Grouped & Flat Views)**:
-    * Selects the **5 nearest stops** (`DEFAULT_NEARBY_STOPS_COUNT = 5`) via C `bus_quick_sort(DISTANCE)` and assigns 5 high-contrast colors (`#1D4ED8`, `#DC2626`, `#15803D`, `#CA8A04`, `#111827`) consistently across filter chips, bold white-ringed map pins, group headers, and flat cards.
-    * Provides two inline SVG view-toggle icons flanking `קווים`: **Grouped View** (collapsible stop cards) and **Flat / Individual View** (unified C-sorted list with **sort-aware smart deduplication**, showing each bus line once at its best active stop and dynamically re-evaluating when any color filter chip is toggled).
-    * Supports all **4 C sorting criteria** (`זמן נסיעה`, `מרחק`, `תדירות`, `שם קו`) via `bus_quick_sort()` and `bus_bubble_sort()`.
-  * **Tab 3 — `תחנה` (Single Stop Explorer)**:
-    * Synchronizes map-marker clicks, a live Hebrew/English/stop-code search input, and a **viewport-aware dropdown** (`map.getBounds()` updated on `moveend`/`zoomend`, with graceful fallback when panned away from stops), supporting all 4 C sort criteria.
-* **C-Level In-Memory Cache & CLI Utilities**:
-  * Fixed-size C snapshot buffer (`bus_cache.c`, capacity `64` entries) with atomic validation preserving the last valid snapshot on network drops (`simulate_routing.py`, `cache_binding.py`).
-  * Real Jerusalem / Givat Ram GTFS dataset (`jerusalem_givat_ram_transit.json`: `10` real stops, `12` real lines) and `transit_loader.py` CLI benchmark.
-* **Included in**: `web_app.py`, `route_engine.py`, `transit_provider.py`, `templates/index.html`, `static/style.css`, `static/app.js`, `requirements.txt`, `test_web_routing.py`, `bus_cache.c`, `bus_cache.h`, `cache_binding.py`, `simulate_routing.py`, `transit_loader.py`, `jerusalem_givat_ram_transit.json`.
-
----
-
-## Data Metrics & Domain Model
-
-Each bus line or candidate route passed into `libbus.so` maps to the four `BusLine` struct fields:
-
-| Metric | C Data Type | Exercise 2 CLI Range (`main.c`) | Python Binding Validation (`bus_binding.py`) | Unit | Semantic Meaning |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`name`** | `char[21]` | `[a-z0-9]`, len <= 20 | Non-empty ASCII `[a-z0-9]`, len < 21 | String | Official bus line ID (e.g., `"68"`, `"14"`) or C-safe route/stop token (`"r0"`, `"f0"`, `"s0"`). |
-| **`distance`** | `int` | `0` to `1000` | Signed 32-bit C `int` (strict `int`) | Meters | Line distance (Mode A / Grouped) or real Haversine walking distance (Route Planner / Flat View). |
-| **`duration`** | `int` | `10` to `100` | Signed 32-bit C `int` (strict `int`) | Minutes | Bus trip duration or chained multi-leg total duration (`walk + wait + ride`). |
-| **`frequency`** | `int` | `1` to `50` | Signed 32-bit C `int` (strict `int`) | Minutes | Line headway interval or bottleneck `max()` headway (`0` for walking-only routes). |
+<a id="he-c-engine"></a>
+### 2. איפה המיון ומנוע ה-C באים לידי ביטוי?
 
 > [!IMPORTANT]
-> **Design Choice — Numeric Bounds in `bus_binding.py`:** While `main.c` enforces Exercise 2's strict CLI ranges (`distance` in `[0, 1000]`, `duration` in `[10, 100]`, `frequency` in `[1, 50]`), `bus_binding.py` intentionally validates numeric fields at full **32-bit signed C `int` bounds** (`-2147483648` to `2147483647`) while rejecting `bool` and `float`. This allows real-world transit metrics (e.g., walking distances `> 1000 m`, ETAs `< 10 min`, or `frequency = 0` for walking-only routes) to sort cleanly through `libbus.so` without altering Exercise 2's C logic.
+> **100% ממיון הנתונים המוצגים למשתמש רץ ב-C (`libbus.so`) — אפס מיון תוצאות ב-Python או ב-JavaScript.**  
+> קובצי C המקוריים של תרגיל 2 (`sort_bus_lines.c`, `sort_bus_lines.h`, `main.c`) נשארו ללא כל שינוי. הגשר `bus_binding.py` מתרגם מבני `BusLine` בגודל `36` בתים אל הזיכרון של C ומריץ את `bus_quick_sort` ו-`bus_bubble_sort` ישירות.
+
+| מסך / פיצ'ר במערכת | מה ממוין | פונקציית C המופעלת | ספריית C | פרטים טכניים |
+| :--- | :--- | :--- | :--- | :--- |
+| **טאב `קווים` (תצוגה מקובצת ושטוחה)** | בחירת 5 התחנות הקרובות ביותר + מיון הקווים לפי זמן (`DURATION`), מרחק (`DISTANCE`), תדירות (`FREQUENCY`) או שם קו (`NAME`) | `bus_quick_sort()` / `bus_bubble_sort()` | `libbus.so` | בתצוגה השטוחה מתבצע איחוד חכם (Smart Deduplication) לקו אחד לכל מספר קו, ואז מיון גלובלי ב-C לפי המרחק האמיתי לתחנה או המדד הנבחר. |
+| **טאב `תחנה` (תחנה בודדת)** | מיון כל הקווים העוברים בתחנה הנבחרת לפי 4 קריטריונים + מיון תחנות לפי קרבה למשתמש | `bus_quick_sort()` / `bus_bubble_sort()` | `libbus.so` | `DURATION`, `DISTANCE` ו-`FREQUENCY` רצים ב-Quick Sort; `NAME` רץ ב-Bubble Sort (`strcmp`). |
+| **טאב `מסלול` (תכנון מסלול דלת-לדלת)** | דירוג כל המסלולים המועמדים (ישירים + 1 החלפה + הליכה בלבד) לפי זמן כולל, מרחק הליכה או תדירות אפקטיבית | `bus_quick_sort()` | `libbus.so` | לאחר איחוד קווים שקולים (תדירות הרמונית) ופסילת פניות פרסה (Backtracking / U-Turn), כל המועמדים (עד 150) מועברים ל-C, ורק ה-Top 5 מוצגים (כולל הבטחת מסלול הליכה למרחק `< 1.5 ק"מ`). |
+| **מצב `לא מקוון / שיבוש GPS`** | שמירת תמונת מצב היסטורית ב-`O(1)` במטמון C וקריאתה לפני מיון מחדש | `update_cache_from_network()`, `get_cached_buses()` + `bus_quick_sort()` / `bus_bubble_sort()` | `libbuscache.so` + `libbus.so` | עיכובים היסטוריים לפי מיקום התחנה במסלול (`תחילת מסלול` / `אמצע מסלול` / `סוף מסלול`), יום ושעה נטענים למאגר C קבוע (עד 64 רשומות) וממוינים מחדש ב-`libbus.so`. |
+| **נרמול שמות קווים למנוע ה-C** | תאימות מלאה לקווים עם סיומת עברית ורכבת קלה מול הבדיקות הקשיחות ב-`bus_binding.py` | בדיקת `^[a-z0-9]{1,20}$` ב-`bus_binding.py` | `libbus.so` + `libbuscache.so` | נרמול דטרמיניסטי (`14א -> 14a`, `66א -> 66a`, `L1 -> 1`) ללא שינוי ב-C, תוך הצגת השמות המלאים (`14א`, `66א`, `L1`, `L3`, `L4`) בממשק. |
 
 ---
 
-## Project Files & Component Roles
+<a id="he-features"></a>
+### 3. חלקי התרגיל (A, B, C) וכל הפיצ'רים במערכת
 
-| Category | File | Role |
+#### חלקי התרגיל המרכזיים
+- **חלק A — חיבור Python ל-C (חובה):** עטיפת `ctypes` ב-`bus_binding.py` החושפת גם את `bus_quick_sort` וגם את `bus_bubble_sort` עם אימות טיפוסי C קשיח (`int` בגבולות 32-bit, דחיית `bool`/`float`, ושם קו ASCII באורך `< 21` בתים).
+- **חלק B — המחשות זיכרון ומצביעים (בחירה):** שני כלי C99 עצמאיים (`visualize_bus_quick_sort.c` ו-`visualize_bus_bubble_sort.c` באריתמטיקת מצביעים בלבד) המציגים כתובות זיכרון מדומות (`0x1000 + k * 36`), קפיצות מצביעים, השוואות והחלפות בזיכרון ללא נגיעה בקוד המקורי.
+- **חלק C — הרחבת בונוס (מערכת תחבורה מלאה לירושלים + מטמון C):**
+
+#### כיסוי מלא של ירושלים (`jerusalem_transit.db`)
+- נבנה בזרימה חסכונית בזיכרון (`build_jerusalem_db.py`) מקובץ ה-GTFS הרשמי של משרד התחבורה (`israel-public-transportation.zip`):
+  - **2,920** תחנות פעילות בירושלים, מתוכן **118** תחנות רכבת קלה (`כפיר`).
+  - **1,296** קווים (**7** מסלולי רכבת קלה: `L1`, `L3`, `L4`), **26,191** שיוכי תחנה-קו (`stop_lines`) עם תיוג `start` / `middle` / `end`, ו-**24,895** קשתות מסדרון (`corridor_edges`).
+  - **1,295** גיאומטריות כביש ומסילה מפושטות מתוך `shapes.txt` בגודל מסד נתונים כולל של **`8.91 MB`** בלבד.
+
+#### דיוק מפה, מסלולים ו-UX מתקדם
+- **מסלולים צמודי כביש ומסילה (`shapes.txt`):** פישוט Douglas-Peucker (`0.00015 deg`, דיוק ~15 מ') וחיתוך מקטע מדויק בין תחנת העלייה לתחנת הירידה עבור 5 המסלולים הסופיים בלבד — לשמירה על ביצועים מתחת לשנייה.
+- **איחוד קווים שקולים ופסילת פניות פרסה (Backtracking / U-Turn):**
+  - קווים חלופיים על אותן תחנות מתאחדים לאפשרות אחת (למשל `L3 / L4` או `66 / 66א`) עם זמן המתנה מינימלי ותדירות אפקטיבית הרמונית, כך שה-Top 5 מציגים 5 מסלולים שונים באמת.
+  - הכללת שני הרציפים (צפון/דרום) של תחנת הרכבת הקלה הקרובה (`LIGHT_RAIL_SIBLING_RADIUS_M = 80m`) ופסילת החלפות שכוללות חזרה לתחנת המוצא (`120m`), פניית פרסה חדה (`cos < -0.5` הרחק מהיעד), או פינג-פונג מיותר בין רכבות קלות.
+- **צבעי החלפה נפרדים וסנכרון מפה-כרטיס:** מקטע ראשון בצהוב בוהק (`#FACC15`), מקטע שני בטורקיז (`#06B6D4`), שניהם מעל קו תיחום שחור (`#111827`), תחנות במסגרת שחורה, ותחנת החלפה מודגשת בעיגול לבן מוגדל — עם נקודות וגבולות תואמים בכרטיס המסלול.
+- **כרטיסי קווים נקיים ובידוד כיווניות BiDi:**
+  - סיכום מסלול מתומצת בעברית (`התחלה ← סוף`, כגון `הר הצופים ← גבעת רם` או `ת. מרכזית ← גבעת רם`) במקום שם המפעיל, עם הצגת המסלול המלא ושם המפעיל ב-Tooltip.
+  - תגית זמן נסיעה עם אייקון מטרה ו-Tooltip `זמן לתחנה סופית`, הסרת תגיות מרחק כפולות, ובידוד `<bdi dir="ltr">` + Unicode LRI/PDI לכל מספר קו למניעת שיבושי כיווניות כמו `66א / 66` או `42א / 9`.
+
+#### זמן אמת, מצב לא מקוון ואיתור GPS אמין
+- **ספירה ירוקה מבוססת שעון ולו"ז GTFS:** חישוב הגעה קרובה דטרמיניסטי (`2'`, `עכשיו`) ללא קריאות רשת חיצוניות איטיות, כאשר התדירות (`תדירות: כל X דק'`) מופיעה ב-Tooltip במצב זמן אמת ובמקום הספירה במצב לא מקוון.
+- **מתג דו-מצבי מאוחד (`זמן אמת` / `לא מקוון / שיבוש GPS`):** מפעיל בדיקת גבולות ירושלים (`31.68..31.86`, `35.10..35.30`), חזרה בטוחה לתחנה מרכזית (`31.788481, 35.202605`), בורר יום וחלון זמן (`ראשון בבוקר` מול `שלישי בצהריים`), והיסטוריית מסלולים אוטומטית (`route_history.json` + `localStorage`).
+- **איתור GPS דו-שלבי + מניעת Cache במובייל:** בדיקת `window.isSecureContext`, ניסיון דיוק גבוה עם fallback אוטומטי ל-Wi-Fi/סלולר על שגיאות 2/3, הצגת קוד ושגיאה מדויקים, ו-cache-busting (`?v=<mtime>` + `Cache-Control: no-cache`) ל-Safari ו-Chrome במובייל.
+
+---
+
+<a id="he-structure"></a>
+### 4. מבנה הפרויקט
+
+| שכבה | קבצים | תפקיד |
 | :--- | :--- | :--- |
-| **Base C Layer (Ex2)** | `sort_bus_lines.h` / `sort_bus_lines.c` | Original `BusLine`, `SortType`, `bus_bubble_sort`, `partition`, and `bus_quick_sort` (unmodified). |
-| **Base C Layer (Ex2)** | `test_bus_lines.h` / `test_bus_lines.c` | Native C verification predicates for sort order and element preservation (`is_equal`). |
-| **Base C Layer (Ex2)** | `main.c` | Original Exercise 2 CLI runner and 8-test native C harness (unmodified). |
-| **Part A Binding & Tests** | `bus_binding.py` | `ctypes` wrapper exposing `quick_sort` and `bubble_sort` from `libbus.so` with strict input validation. |
-| **Part A Binding & Tests** | `test_bus_binding.py` | Automated C-binding unit test suite (`26` test cases; runs via `pytest` or standalone Python). |
-| **Part B Visualizations** | `visualize_bus_quick_sort.c` | Standalone C99 pointer trace for `bus_quick_sort` and `partition`. |
-| **Part B Visualizations** | `visualize_bus_bubble_sort.c` | Standalone C99 pointer-arithmetic-only trace for `bus_bubble_sort`. |
-| **Part C Web UI & Engine** | `transit_provider.py` | Modular `TransitProvider` interface + `LocalTransitProvider` (Haversine math, read-only GTFS loader, local route graph). |
-| **Part C Web UI & Engine** | `route_engine.py` | C-sorting orchestrator for `מסלול` (Top 5, `< 1500m` walk-only, chained routes), `קווים` (5-stop grouped + smart-deduped flat), and `תחנה`. |
-| **Part C Web UI & Engine** | `web_app.py` | Flask server exposing `/`, `/api/stops`, `/api/nearby/lines`, `/api/stop/<stop_id>/lines`, and `/api/routes`. |
-| **Part C Web UI & Engine** | `templates/index.html`, `static/style.css`, `static/app.js` | Compact Hebrew RTL 3-tab Moovit-style Leaflet.js + OpenStreetMap web interface. |
-| **Part C Web UI & Engine** | `requirements.txt` | Python dependency manifest (`flask>=3.0.0`). |
-| **Part C Web UI & Engine** | `test_web_routing.py` | Automated Stage 1 web, routing, deduplication, and API test suite (`12` test cases). |
-| **Part C Cache & CLI** | `bus_cache.h` / `bus_cache.c` / `cache_binding.py` | Fixed-size (`64`-entry) C in-memory cache (`libbuscache.so`) and `ctypes` wrapper. |
-| **Part C Cache & CLI** | `jerusalem_givat_ram_transit.json` | Real Jerusalem / Givat Ram GTFS dataset (`10` bus stops, `12` bus lines, C-ready arrays). |
-| **Part C Cache & CLI** | `simulate_routing.py` / `transit_loader.py` | CLI network-drop fallback simulator and JSON C-sort query utility. |
+| **שכבת C המקורית (תרגיל 2 — ללא שינוי)** | `sort_bus_lines.c`, `sort_bus_lines.h`, `test_bus_lines.c`, `test_bus_lines.h`, `main.c` | אלגוריתמי Quick Sort ו-Bubble Sort המקוריים ו-8 בדיקות C. |
+| **חלק A — חיבור Python ל-C** | `bus_binding.py`, `test_bus_binding.py` | מעטפת `ctypes` ל-`libbus.so` + 26 בדיקות אוטומטיות. |
+| **חלק B — המחשות מצביעים (C99)** | `visualize_bus_quick_sort.c`, `visualize_bus_bubble_sort.c` | עקיבת מצביעים וזיכרון חינוכית עצמאית ל-Quick Sort ול-Bubble Sort. |
+| **חלק C — מטמון C ונתוני גבעת רם** | `bus_cache.c`, `bus_cache.h`, `cache_binding.py`, `jerusalem_givat_ram_transit.json`, `historical_transit_stats.json`, `generate_historical_stats.py` | מאגר מטמון C (עד 64 קווים), מסד הגיבוי של גבעת רם ופרופילים היסטוריים. |
+| **חלק C — מסד ירושלים ומנוע ניתוב** | `build_jerusalem_db.py`, `transit_provider.py`, `route_engine.py`, `history_store.py` | בניית `jerusalem_transit.db` (עם `shapes.txt`), נרמול C, איחוד קווים, פסילת פרסות ומיון דרך `libbus.so`. |
+| **חלק C — שרת Web וממשק מפה** | `web_app.py`, `templates/index.html`, `static/style.css`, `static/app.js`, `requirements.txt` | שרת Flask + ממשק עברי RTL עם Leaflet/OSM ב-3 טאבים (`מסלול`, `קווים`, `תחנה`). |
+| **בדיקות אוטומטיות ו-CLI** | `test_web_routing.py`, `test_stage2_live_offline.py`, `test_jerusalem_db_and_realtime.py`, `simulate_routing.py`, `transit_loader.py` | 32 בדיקות אינטגרציה, ניתוב, לא מקוון, GTFS ו-BiDi + כלי הדמיה בשורת פקודה. |
 
 ---
 
-## Testing & Test Coverage
-
-Total automated tests: **46 passing tests** (`38` Python tests + `8` native C tests).
-
-### Python Binding Tests (`test_bus_binding.py` — 26 Tests)
-* **Tier 1 — Quick Sort Functional Correctness (4 Tests):** `distance`, `duration`, `frequency`, and full tuple preservation.
-* **Tier 2 — Quick Sort Structural Edge Cases (6 Tests):** empty list, single element, two reversed elements, already sorted, reverse sorted, identical keys/ties.
-* **Tier 3 — Bubble Sort by Name & Edge Cases (7 Tests):** lexicographical `strcmp` alphanumeric ordering, already/reverse sorted, duplicate names, empty, single element, two reversed elements.
-* **Tier 4 — Type Safety, Name Validation & C Boundary Protection (9 Tests):** invalid sort type, non-string name, `>= 21`-byte name buffer protection, `float`/`bool` rejection, 32-bit signed C `int` overflow, empty name, invalid non-`[a-z0-9]` characters.
-
-### Stage 1 Web & Routing Tests (`test_web_routing.py` — 12 Tests)
-* **Proximity & Single-Stop Sorting (3 Tests):** Haversine distance & `~80 m/min` walking estimates; all 4 C sorts in `תחנה`; separate user walking distance header without overwriting line distance.
-* **Chained Route Aggregation & C Ranking (4 Tests):** exact chained duration math (`10 + 30 + 15 + 5 = 60 min`), multi-walk meter summation & `max()` bottleneck frequency, deterministic C-safe route IDs (`r0..rN`) + `NAME` sort rejection in Route Planner, and non-cyclic 1-transfer filtering (`line_b != line_a`, zero revisited stops, transfer walk `<= 300 m`).
-* **Top 5 Limit, Walking-Only Guarantee & Waypoints (2 Tests):** `< 1500 m` guarantees walking-only route inside top 5 across all 3 numeric sort keys (including 5th-slot fallback on `distance` sort); `>= 1500 m` excludes walking-only route; silent `waypoints` scaffold accepted.
-* **Nearby 5-Stop Grouped & Smart-Deduped Flat View (2 Tests):** verifies the exact 5 high-contrast colors (`#1D4ED8`, `#DC2626`, `#15803D`, `#CA8A04`, `#111827`), C-sorted grouped view, sort-aware smart deduplication (1 entry per bus line), real walking-distance C sort on `distance`, and dynamic promotion of the next-best stop when toggling off a chip via `stop_ids`.
-* **Flask API & Hebrew RTL HTML Checks (1 Test):** validates `/`, `/api/stops`, `/api/nearby/lines` (all 4 sorts + `view=flat` + `stop_ids`), `/api/stop/<id>/lines`, `/api/routes`, and 400/404 error responses.
-
-### C Standalone Test Suite (`main.c` — 8 Tests)
-* **Tests 1, 3, 5, 7**: Order verification after sorting by `distance`, `duration`, `frequency`, and `name`.
-* **Tests 2, 4, 6, 8**: Multiset preservation verification via `is_equal()` after each sort mode.
-
----
-
-## How to Run
+<a id="he-run-deploy"></a>
+### 5. הרצה מקומית ופריסה ב-Vercel
 
 > [!WARNING]
-> All C shared libraries (`libbus.so`, `libbuscache.so`) must be compiled in the project root directory before launching the web app or running Python tests. All C targets compile cleanly with zero warnings under strict C99 flags (`-std=c99 -Wall -Wextra -Wvla`).
+> יש לקמפל את הספריות `libbus.so` ו-`libbuscache.so` בתיקיית השורש לפני הפעלת השרת או הבדיקות. כל קובצי ה-C מתקמפלים ללא אזהרות תחת דגלי C99 מחמירים (`-std=c99 -Wall -Wextra -Wvla`).
 
-### 1. Compile C Shared Libraries (Windows / GCC)
+<div dir="ltr">
+
 ```powershell
+# 1. Compile C99 shared libraries (Windows / GCC or Linux GCC)
 gcc -std=c99 -Wall -Wextra -Wvla -shared -fPIC sort_bus_lines.c -o libbus.so
 gcc -std=c99 -Wall -Wextra -Wvla -shared -fPIC bus_cache.c -o libbuscache.so
-```
 
-### 2. Install Python Web Dependency & Launch the Moovit-Style Web UI
-```powershell
+# 2. Install Python dependency (Flask)
 pip install -r requirements.txt
+
+# 3. (Optional) Build All-Jerusalem SQLite DB from official MoT GTFS zip (~8.91 MB)
+python build_jerusalem_db.py
+
+# 4. Run the web server locally
 python web_app.py
-```
-Open **http://127.0.0.1:5000** in your browser.
-
-### 3. Run All Automated Python Tests (38 Tests)
-```powershell
-python test_bus_binding.py
-python test_web_routing.py
-# or with pytest:
-pytest test_bus_binding.py test_web_routing.py
+# Open http://127.0.0.1:5000
 ```
 
-### 4. Run CLI Routing Simulation & Transit Loader
 ```powershell
-python simulate_routing.py
-python transit_loader.py
-```
+# 5. Compile & run Part B pointer visualizations and native Exercise 2 C tests
+gcc -std=c99 -Wall -Wextra -Wvla visualize_bus_quick_sort.c -o visualize_bus_quick_sort.exe
+.\visualize_bus_quick_sort.exe
 
-### 5. Compile & Run Memory Pointer Visualizations (Part B)
-```powershell
 gcc -std=c99 -Wall -Wextra -Wvla visualize_bus_bubble_sort.c -o visualize_bus_bubble_sort.exe
 .\visualize_bus_bubble_sort.exe
 
-gcc -std=c99 -Wall -Wextra -Wvla visualize_bus_quick_sort.c -o visualize_bus_quick_sort.exe
-.\visualize_bus_quick_sort.exe
-```
-
-### 6. Compile & Run Native Exercise 2 C Test Suite (8 Tests)
-```powershell
 gcc -std=c99 -Wall -Wextra -Wvla main.c sort_bus_lines.c test_bus_lines.c -o sort_lines.exe
 "3`n68,120,24,8`n9,180,18,12`n14,180,22,10" | .\sort_lines.exe test
 ```
 
+</div>
+
+#### פריסה בענן (Vercel Container / `Dockerfile.vercel`)
+מאחר שהמערכת מריצה ספריות C מקומפלות (`libbus.so` ו-`libbuscache.so`) מעל Linux, הפריסה מתבצעת באמצעות Container מבוסס Multi-Stage `Dockerfile.vercel`:
+1. **שלב Builder:** קימפול `sort_bus_lines.c` ל-`libbus.so` ו-`bus_cache.c` ל-`libbuscache.so` עם `gcc -std=c99 -Wall -Wextra -Wvla -shared -fPIC`, והתקנת תלויות Python.
+2. **שלב Runtime:** אימג' Python רזה הכולל את הספריות המקומפלות, האפליקציה (`web_app.py`), ומסד הנתונים `jerusalem_transit.db` (עם נפילה בטוחה ל-`jerusalem_givat_ram_transit.json`), מוגש מעל HTTPS מלא המאפשר הפעלת GPS ישירה במובייל (Safari / Chrome).
+
 ---
 
-## Git Repository
+<a id="he-tests"></a>
+### 6. בדיקות אוטומטיות וכיסוי (66 בדיקות עוברות)
 
-[GitHub repository link goes here]
+| חבילת בדיקות | כמות | מה נבדק |
+| :--- | :---: | :--- |
+| `test_bus_binding.py` | **26** | `quick_sort` (`DISTANCE`, `DURATION`, `FREQUENCY`), `bubble_sort` (`NAME`), מקרי קצה, גלישת 32-bit, ולידציית `[a-z0-9]` ודחיית `bool`/`float`. |
+| `test_web_routing.py` | **12** | Haversine, 4 מיוני C ב-`תחנה` וב-`קווים`, איחוד חכם בתצוגה השטוחה, סינון 5 צבעים, Top 5 והבטחת מסלול הליכה `< 1.5 ק"מ`. |
+| `test_stage2_live_offline.py` | **8** | פיזיקת עיכובים `start`/`middle`/`end`, טעינת `libbuscache.so` ללא דריסה, היסטוריית מסלולים, וזיהוי שיבוש GPS מחוץ לירושלים. |
+| `test_jerusalem_db_and_realtime.py` | **12** | ספירת GTFS מבוססת שעון, נרמול עברית ל-C, `L1`/`L3`/`L4`, איחוד חלופות ותדירות הרמונית, קיצורי שמות בעברית, `shapes.txt` + Douglas-Peucker, בידוד BiDi (`66א / 66`, `42א / 9`), ומניעת פניות פרסה + רציפי רכבת קלה מקבילים. |
+| `main.c` (`sort_lines.exe test`) | **8** | בדיקות C מקוריות לאימות סדר ושימור איברים (`is_equal`) בכל 4 המיונים. |
+| **סה"כ** | **66** | **66 / 66 בדיקות עוברות (58 Python + 8 C)** |
+
+<div dir="ltr">
+
+```powershell
+python test_bus_binding.py
+python test_web_routing.py
+python test_stage2_live_offline.py
+python test_jerusalem_db_and_realtime.py
+```
+
+</div>
+
+</div>
 
 ---
 
-## Project Presentation Video
+<a id="english"></a>
 
-Public 2-minute presentation video (YouTube):
+## Jerusalem Transit Routing & C-Engine Bus Sorting System (English)
 
-[YouTube link goes here]
+> [!NOTE]
+> Bonus Project for **Practical Algorithms in C/C++ (67315)**, Winter 2026–2027 (Hebrew University of Jerusalem).  
+> Combines the unmodified Exercise 2 C99 sorting library (`libbus.so`), Python `ctypes` bindings, standalone C99 pointer/memory visualizations, a C-level offline backup cache (`libbuscache.so`), and a full Hebrew RTL Moovit-style interactive web map covering all of Jerusalem including the Light Rail (`Cfir`).
+
+### Table of Contents (English)
+
+- [Overview](#en-overview)
+- [Where C Sorting & Caching Are Used](#en-c-engine)
+- [Exercise Parts (A, B, C) & All System Features](#en-features)
+- [Project Structure](#en-structure)
+- [Local Setup & Vercel Container Deployment](#en-run-deploy)
+- [Automated Test Suite & Coverage (66 Tests)](#en-tests)
+
+---
+
+<a id="en-overview"></a>
+### 1. Overview
+
+This application delivers a Moovit-style transit explorer and door-to-door route planner for all Jerusalem bus lines and Light Rail lines (`L1`, `L3`, `L4`), built directly from the official Israeli Ministry of Transport GTFS feed (`jerusalem_transit.db`, `8.91 MB`) with automatic fallback to the Givat Ram campus JSON dataset (`jerusalem_givat_ram_transit.json`).
+
+The core architectural invariant is that **100% of user-facing sorting runs natively inside the untouched Exercise 2 C library (`libbus.so`)** — no sorting of displayed lines, stops, or routes is rewritten in Python or JavaScript. In Offline / GPS Disruption mode, historical snapshots are stored in and retrieved from the C in-memory cache (`libbuscache.so`) before being sorted by `libbus.so`.
+
+---
+
+<a id="en-c-engine"></a>
+### 2. Where C Sorting & Caching Are Used
+
+> [!IMPORTANT]
+> **100% of displayed sorting executes in compiled C99 (`libbus.so`) — zero Python/JS sorting of user results.**  
+> Original Exercise 2 files (`sort_bus_lines.c`, `sort_bus_lines.h`, `main.c`) remain completely untouched. `bus_binding.py` marshals 36-byte `BusLine` structs across `ctypes` to invoke `bus_quick_sort` and `bus_bubble_sort` natively.
+
+| UI Feature / Mode | What Is Ranked | C Function Executed | C Library | Implementation Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **`קווים` Tab (5 Nearby Stops — Grouped & Flat)** | Selects the 5 nearest stops by Haversine distance + sorts lines by `DURATION`, `DISTANCE`, `FREQUENCY`, or `NAME` | `bus_quick_sort()` / `bus_bubble_sort()` | `libbus.so` | Flat view applies sort-aware smart deduplication (1 entry per unique bus/Light Rail line) and ranks globally in C using real walking distance on `DISTANCE`. |
+| **`תחנה` Tab (Single Stop Explorer)** | Ranks all bus & Light Rail lines at any selected Jerusalem stop across all 4 criteria + ranks viewport stops by proximity | `bus_quick_sort()` / `bus_bubble_sort()` | `libbus.so` | Numeric criteria (`DURATION`, `DISTANCE`, `FREQUENCY`) use Quick Sort; `NAME` uses Bubble Sort (`strcmp`). |
+| **`מסלול` Tab (Door-to-Door Route Planner)** | Ranks direct, 1-transfer, and walking-only candidates by total chained duration, total walking meters, or effective bottleneck frequency | `bus_quick_sort()` | `libbus.so` | After equivalent-line merging (harmonic headway) and backtracking/U-turn filtering, up to 150 candidates are passed to C `bus_quick_sort()`; Top 5 are displayed (with a guaranteed walking-only option when direct distance `< 1.5 km`). |
+| **Unified `לא מקוון / שיבוש GPS` Mode** | Hydrates and reads back O(1) historical stop/line delay profiles from C memory before C re-sorting | `update_cache_from_network()`, `get_cached_buses()` + `bus_quick_sort()` / `bus_bubble_sort()` | `libbuscache.so` + `libbus.so` | Computes O(1) `start`/`middle`/`end` cumulative boarding delays by day & time window, stores stop-qualified snapshots (<= 64 entries) in `libbuscache.so`, and re-sorts in `libbus.so`. |
+| **Deterministic C-Safe Line Normalization** | Bridges real Hebrew GTFS line names (`14א`, `66א`) and Light Rail (`L1`/`L3`/`L4`) into strict C validation without modifying Ex2 C code | `^[a-z0-9]{1,20}$` validation in `bus_binding.py` | `libbus.so` + `libbuscache.so` | Deterministic transliteration (`14א -> 14a`, `66א -> 66a`, `L1 -> 1`) for C structs while preserving original Hebrew/Light Rail display names in the UI. |
+
+---
+
+<a id="en-features"></a>
+### 3. Exercise Parts (A, B, C) & All System Features
+
+#### Mandatory & Elective Course Deliverables
+- **Part A — Python `ctypes` Bindings (Mandatory):** `bus_binding.py` exposes both `quick_sort` (`DISTANCE`, `DURATION`, `FREQUENCY`) and `bubble_sort` (`NAME`) with explicit `argtypes`/`restype`, 36-byte `BusLine` struct alignment, strict 32-bit signed C `int` checks (rejecting `bool`/`float`), and strict `[a-z0-9]` (`< 21` bytes) name validation.
+- **Part B — Standalone Memory Pointer Visualizations (Elective):** `visualize_bus_quick_sort.c` and `visualize_bus_bubble_sort.c` (pointer arithmetic only, zero `[]` subscripting in sort loops) trace simulated addresses (`0x1000 + k * 36`), pointer strides, comparisons, swaps, and `NULL`/empty guards without modifying original Exercise 2 code.
+- **Part C — Bonus Extension (All-Jerusalem Web Map, Routing & Offline C Cache):**
+
+#### All-Jerusalem GTFS Database (`jerusalem_transit.db`)
+- Built via low-RAM streaming (`build_jerusalem_db.py`) from the official Ministry of Transport GTFS archive (`israel-public-transportation.zip`):
+  - **2,920** active Jerusalem stops, including **118** Light Rail stations (`Cfir`).
+  - **1,296** routes (**7** Light Rail routes displayed cleanly as `L1`, `L3`, `L4`), **26,191** `stop_lines` entries tagged with `route_position` (`start`/`middle`/`end`), and **24,895** `corridor_edges`.
+  - **1,295** road- and rail-following GTFS shapes extracted from `shapes.txt` — total database size is **`8.91 MB`**.
+
+#### Map Accuracy, Routing Intelligence & UI Polish
+- **Road-Hugging GTFS Shapes (`shapes.txt`):** Iterative Douglas-Peucker simplification (`0.00015 deg`, ~15 m tolerance) with forward boarding-to-alighting polyline slicing applied exclusively to the final Top 5 routes after C sorting (preserving sub-second routing).
+- **Equivalent Alternative Merging & Backtracking / U-Turn Prevention:**
+  - Merges alternative lines sharing identical stop pairs into single combined options (e.g., `L3 / L4`, `66 / 66א`, capped at 4 displayed lines with `+N`) using minimum wait time and harmonic combined headway `max(1, round(1 / sum(1 / f_i)))`.
+  - Automatically includes opposite-direction sibling Light Rail platforms (`LIGHT_RAIL_SIBLING_RADIUS_M = 80 m`) and rejects 1-transfer candidates that revisit origin stops (`120 m`), overshoot the destination, execute > 120° U-turns away from the destination (`cos < -0.5`), or ping-pong redundantly on the same Light Rail track.
+- **Distinct Transfer Leg Colors & Card-to-Map Sync:** Leg 1 renders in bright yellow (`#FACC15`) and Leg 2 in vivid cyan (`#06B6D4`), both over `#111827` dark casing with color-matched black-ringed station markers and a highlighted white-filled transfer station marker, synced with matching colored dots and borders in the route card.
+- **Compact Line Cards & Per-Token BiDi Isolation:**
+  - Displays concise Hebrew origin-to-destination route summaries (`התחלה ← סוף`, e.g., `הר הצופים ← גבעת רם`, `ת. מרכזית ← גבעת רם`) next to each line badge instead of the operator name, placing the full untruncated route and operator inside the hover tooltip.
+  - Adds a target/bullseye icon on duration badges with tooltip `זמן לתחנה סופית`, removes redundant line-level distance pills, and isolates every merged line token with `<bdi dir="ltr">` + Unicode LRI/PDI so mixed Hebrew/numeric labels like `66א / 66` and `42א / 9` never scramble visually.
+
+#### Live Clock Countdown, Unified Offline/GPS Disruption Mode & 2-Stage Geolocation
+- **Clock-Based Green Live Countdown:** Deterministic GTFS headway countdown (`2'`, `עכשיו`) with zero slow external HTTP calls; frequency (`תדירות: כל X דק'`) appears on hover in Live mode and replaces the green badge in Offline mode.
+- **Unified 2-State Mode Control (`זמן אמת` | `לא מקוון / שיבוש GPS`):** Validates coordinates against the Jerusalem bounding box (`31.68..31.86`, `35.10..35.30`), safely falls back to Central Station Light Rail (`31.788481, 35.202605`), exposes an inline day/time-window selector (`ראשון בבוקר` vs. `שלישי בצהריים`), and persists automatic route history (`route_history.json` + `localStorage`).
+- **2-Stage Mobile Geolocation & Cache-Busting:** Checks `window.isSecureContext`, attempts high-accuracy GPS (`maximumAge: 30s`) with automatic Wi-Fi/network fallback on error codes 2/3, reports exact diagnostic error codes, and appends mtime-based `?v=` query strings plus `Cache-Control: no-cache` headers for reliable mobile Safari/Chrome updates.
+
+---
+
+<a id="en-structure"></a>
+### 4. Project Structure
+
+| Layer | Files | Responsibility |
+| :--- | :--- | :--- |
+| **Base C Layer (Ex2 — Unmodified)** | `sort_bus_lines.c`, `sort_bus_lines.h`, `test_bus_lines.c`, `test_bus_lines.h`, `main.c` | Original Exercise 2 Quick Sort, Bubble Sort, and 8 native C tests. |
+| **Part A — Python C Bindings** | `bus_binding.py`, `test_bus_binding.py` | Strict `ctypes` wrapper for `libbus.so` + 26 automated unit tests. |
+| **Part B — Pointer Visualizations** | `visualize_bus_quick_sort.c`, `visualize_bus_bubble_sort.c` | Standalone C99 memory/pointer traces for Quick Sort and Bubble Sort. |
+| **Part C — C Cache & Givat Ram Data** | `bus_cache.c`, `bus_cache.h`, `cache_binding.py`, `jerusalem_givat_ram_transit.json`, `historical_transit_stats.json`, `generate_historical_stats.py` | 64-entry C snapshot cache (`libbuscache.so`), fallback Givat Ram GTFS JSON, and historical profile generator. |
+| **Part C — All-Jerusalem DB & Routing** | `build_jerusalem_db.py`, `transit_provider.py`, `route_engine.py`, `history_store.py` | Streaming MoT GTFS builder (`shapes.txt`, `canonical_trips`), C normalization, equivalent-line merging, U-turn filtering, and C sorting orchestration. |
+| **Part C — Flask Server & Web UI** | `web_app.py`, `templates/index.html`, `static/style.css`, `static/app.js`, `requirements.txt` | Flask REST API + 3-tab Hebrew RTL Leaflet/OSM UI (`מסלול`, `קווים`, `תחנה`). |
+| **Automated Tests & CLI Tools** | `test_web_routing.py`, `test_stage2_live_offline.py`, `test_jerusalem_db_and_realtime.py`, `simulate_routing.py`, `transit_loader.py` | 32 routing, offline, GTFS, shape, BiDi, and regression tests + CLI utilities. |
+
+---
+
+<a id="en-run-deploy"></a>
+### 5. Local Setup & Vercel Container Deployment
+
+> [!WARNING]
+> Both C shared libraries (`libbus.so` and `libbuscache.so`) must be compiled in the project root before starting `web_app.py` or running Python tests. All C sources compile cleanly with zero warnings under `-std=c99 -Wall -Wextra -Wvla`.
+
+```powershell
+# 1. Compile C99 shared libraries (Windows / GCC or Linux GCC)
+gcc -std=c99 -Wall -Wextra -Wvla -shared -fPIC sort_bus_lines.c -o libbus.so
+gcc -std=c99 -Wall -Wextra -Wvla -shared -fPIC bus_cache.c -o libbuscache.so
+
+# 2. Install Python dependency
+pip install -r requirements.txt
+
+# 3. (Optional) Rebuild All-Jerusalem SQLite DB from official MoT GTFS zip (~8.91 MB)
+python build_jerusalem_db.py
+
+# 4. Launch local Flask web server
+python web_app.py
+# Visit http://127.0.0.1:5000
+```
+
+```powershell
+# 5. Compile & run Part B pointer visualizations and Exercise 2 native C test suite
+gcc -std=c99 -Wall -Wextra -Wvla visualize_bus_quick_sort.c -o visualize_bus_quick_sort.exe
+.\visualize_bus_quick_sort.exe
+
+gcc -std=c99 -Wall -Wextra -Wvla visualize_bus_bubble_sort.c -o visualize_bus_bubble_sort.exe
+.\visualize_bus_bubble_sort.exe
+
+gcc -std=c99 -Wall -Wextra -Wvla main.c sort_bus_lines.c test_bus_lines.c -o sort_lines.exe
+"3`n68,120,24,8`n9,180,18,12`n14,180,22,10" | .\sort_lines.exe test
+```
+
+#### Cloud Deployment (Vercel Container / `Dockerfile.vercel`)
+Because the backend executes natively compiled C99 shared libraries (`libbus.so` and `libbuscache.so`), cloud deployment uses a multi-stage Linux container (`Dockerfile.vercel`):
+1. **Builder Stage:** Compiles `sort_bus_lines.c -> libbus.so` and `bus_cache.c -> libbuscache.so` with `gcc -std=c99 -Wall -Wextra -Wvla -shared -fPIC` and installs Python runtime dependencies.
+2. **Runtime Stage:** Slim Python image bundling the compiled `.so` libraries, Flask application (`web_app.py`), and `jerusalem_transit.db` (with automatic fallback to `jerusalem_givat_ram_transit.json`), served over HTTPS so browser geolocation works natively on mobile Safari and Chrome.
+
+---
+
+<a id="en-tests"></a>
+### 6. Automated Test Suite & Coverage (66 Passing Tests)
+
+| Test Suite | Tests | Verified Coverage |
+| :--- | :---: | :--- |
+| `test_bus_binding.py` | **26** | `quick_sort` (`DISTANCE`, `DURATION`, `FREQUENCY`), `bubble_sort` (`NAME`), structural edge cases, 32-bit C `int` bounds, `[a-z0-9]` validation, `bool`/`float` rejection. |
+| `test_web_routing.py` | **12** | Haversine proximity, all 4 C sorts in `תחנה`/`קווים`, flat smart deduplication & chip toggling, Top 5 limit, `< 1.5 km` walking-only guarantee, Flask endpoints. |
+| `test_stage2_live_offline.py` | **8** | `start`/`middle`/`end` cumulative delay physics, safe `libbuscache.so` single-buffer hydration, route history persistence/dedup/cap, Jerusalem bounding-box GPS disruption fallback. |
+| `test_jerusalem_db_and_realtime.py` | **12** | Clock-based GTFS countdown (`16:13` + `freq=15 -> 2'`), Hebrew-to-C normalization, `L1`/`L3`/`L4` formatting, equivalent-line merging & harmonic headway, Hebrew route summary abbreviations, `shapes.txt` Douglas-Peucker slicing, per-token BiDi isolation (`66א / 66`, `42א / 9`), and sibling Light Rail / U-turn backtracking regression. |
+| `main.c` (`sort_lines.exe test`) | **8** | Native Exercise 2 C order & multiset preservation (`is_equal`) checks across all 4 sort modes. |
+| **Total** | **66** | **66 / 66 passing (58 Python + 8 native C)** |
+
+```powershell
+python test_bus_binding.py
+python test_web_routing.py
+python test_stage2_live_offline.py
+python test_jerusalem_db_and_realtime.py
+```

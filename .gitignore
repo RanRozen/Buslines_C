@@ -42,3 +42,6 @@ Thumbs.db
 *.pdf
 gemini-code-*.md
 route_history.json
+gtfs_cache/
+*.zip
+*.db.tmp

@@ -7,18 +7,28 @@ in one click even when the network is unavailable.
 
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
+import tempfile
 import threading
 
 HISTORY_FILE = Path(__file__).resolve().parent / "route_history.json"
+FALLBACK_TMP_HISTORY_FILE = Path(tempfile.gettempdir()) / "route_history.json"
 MAX_HISTORY_ITEMS = 10
+
+
+def _resolve_default_history_file():
+    env_path = os.environ.get("ROUTE_HISTORY_PATH")
+    if env_path and env_path.strip():
+        return Path(env_path.strip())
+    return HISTORY_FILE
 
 
 class RouteHistoryStore:
     """Thread-safe JSON persistence for recent Route Planner queries (capped at 10)."""
 
-    def __init__(self, history_file=HISTORY_FILE, max_items=MAX_HISTORY_ITEMS):
-        self._file = Path(history_file)
+    def __init__(self, history_file=None, max_items=MAX_HISTORY_ITEMS):
+        self._file = Path(history_file) if history_file is not None else _resolve_default_history_file()
         self._max_items = int(max_items)
         self._lock = threading.Lock()
 
@@ -34,10 +44,22 @@ class RouteHistoryStore:
 
     def _write_items_unlocked(self, items):
         try:
+            self._file.parent.mkdir(parents=True, exist_ok=True)
             with open(self._file, "w", encoding="utf-8") as handle:
                 json.dump(items, handle, ensure_ascii=False, indent=2)
+            return
         except OSError:
             pass
+
+        # Automatic fallback to /tmp/route_history.json on read-only container filesystems
+        if self._file != FALLBACK_TMP_HISTORY_FILE:
+            self._file = FALLBACK_TMP_HISTORY_FILE
+            try:
+                self._file.parent.mkdir(parents=True, exist_ok=True)
+                with open(self._file, "w", encoding="utf-8") as handle:
+                    json.dump(items, handle, ensure_ascii=False, indent=2)
+            except OSError:
+                pass
 
     def list_history(self):
         with self._lock:

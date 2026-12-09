@@ -1,0 +1,47 @@
+# ==============================================================================
+# Stage 1: C99 Shared Library Builder (compiles untouched Exercise 2 C + Cache)
+# ==============================================================================
+FROM python:3.11-slim AS builder
+
+WORKDIR /build
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY sort_bus_lines.c sort_bus_lines.h bus_cache.c bus_cache.h ./
+
+RUN gcc -std=c99 -Wall -Wextra -Wvla -shared -fPIC sort_bus_lines.c -o libbus.so \
+    && gcc -std=c99 -Wall -Wextra -Wvla -shared -fPIC bus_cache.c -o libbuscache.so
+
+# ==============================================================================
+# Stage 2: Slim Python Runtime (no gcc; read-only FS safe)
+# ==============================================================================
+FROM python:3.11-slim
+
+WORKDIR /app
+
+ENV PYTHONUNBUFFERED=1
+ENV ROUTE_HISTORY_PATH=/tmp/route_history.json
+
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY --from=builder /build/libbus.so /build/libbuscache.so ./
+
+COPY web_app.py route_engine.py transit_provider.py build_jerusalem_db.py bus_binding.py cache_binding.py history_store.py ./
+COPY jerusalem_givat_ram_transit.json historical_transit_stats.json jerusalem_transit.db ./
+COPY templates/ ./templates/
+COPY static/ ./static/
+
+# Build-time smoke test verifying Linux .so bindings, read-only SQLite URI, and Flask /health
+RUN python -c "import bus_binding, cache_binding, web_app; \
+    c = web_app.app.test_client(); \
+    assert c.get('/health').status_code == 200; \
+    assert bus_binding.quick_sort([('b', 200, 20, 10), ('a', 100, 10, 5)], bus_binding.DURATION)[0][0] == 'a'; \
+    assert len(cache_binding.get_cached_buses()) > 0; \
+    print('Linux C libraries, SQLite DB, and Flask smoke test PASSED')"
+
+EXPOSE 80
+
+CMD ["sh", "-c", "gunicorn web_app:app --bind 0.0.0.0:${PORT:-80} --workers 1 --threads 4 --timeout 30"]

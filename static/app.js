@@ -27,6 +27,13 @@ const SPOOFED_DEMO_GPS = {
   label: "ביירות (סימולציית שיבוש GPS)",
 };
 
+const PRESET_LANDMARKS = [
+  { key: "campus", lat: 31.7744, lon: 35.1978, label: "מרכז קמפוס ספרא (גבעת רם)" },
+  { key: "mahane", lat: 31.7851, lon: 35.2123, label: "שוק מחנה יהודה (רכבת קלה)" },
+  { key: "scopus", lat: 31.7924, lon: 35.2435, label: "קמפוס הר הצופים" },
+  { key: "malha", lat: 31.7518, lon: 35.1872, label: "קניון מלחה" },
+];
+
 const LOCAL_HISTORY_STORAGE_KEY = "givat_ram_route_history_v1";
 
 const OPERATOR_HE = {
@@ -38,7 +45,8 @@ const OPERATOR_HE = {
 
 const state = {
   mode: "route", // "route" | "nearby" | "stop"
-  appMode: "live", // "live" | "offline" | "gps_disruption"
+  appMode: "live", // "live" | "offline" (unified Offline + GPS Disruption mode)
+  gpsDisrupted: false,
   histDay: null,
   histPeriod: null,
   routeHistory: [],
@@ -70,15 +78,23 @@ const state = {
   selectedStopId: "4190",
   stopSort: "duration",
   stopSearchQuery: "",
+  viewportFetchTimer: null,
+  searchFetchTimer: null,
 
   toastTimer: null,
 };
 
-const map = L.map("map").setView([CAMPUS_CENTER.lat, CAMPUS_CENTER.lon], 15);
+const map = L.map("map").setView([DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lon], 14);
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 19,
   attribution: "&copy; OpenStreetMap contributors",
 }).addTo(map);
+
+// Dedicated high-z-index panes so the selected yellow route & station rings always sit above background stops
+map.createPane("selectedRouteLinePane");
+map.getPane("selectedRouteLinePane").style.zIndex = 560;
+map.createPane("selectedRouteStopPane");
+map.getPane("selectedRouteStopPane").style.zIndex = 650;
 
 const stopLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
@@ -178,7 +194,7 @@ function isOutsideJerusalemBounds(lat, lon) {
 }
 
 function getApiModeParam() {
-  if (state.appMode === "offline" || state.appMode === "gps_disruption" || !navigator.onLine) {
+  if (state.appMode === "offline" || !navigator.onLine) {
     return "offline";
   }
   return "live";
@@ -192,35 +208,37 @@ function appendStage2QueryParams(params) {
 
 function updateSourceStatusPill(dataStatus) {
   els.sourceStatusPill.classList.remove("source-offline", "source-gps-alert");
-  if (state.appMode === "gps_disruption") {
-    els.sourceStatusPill.textContent = "שיבוש GPS • מטמון C";
+  if (state.appMode === "offline" && state.gpsDisrupted) {
+    els.sourceStatusPill.textContent = "לא מקוון • שיבוש GPS";
     els.sourceStatusPill.classList.add("source-gps-alert");
-    els.sourceStatusPill.title = "זוהה שיבוש GPS מחוץ לירושלים — מציג נתונים ממטמון C והיסטוריה";
+    els.sourceStatusPill.title = "מצב לא מקוון / שיבוש GPS — מציג נתונים ממטמון C והיסטוריה";
     els.offlineSlotBar.classList.remove("hidden");
     return;
   }
 
   const src = dataStatus && dataStatus.source ? dataStatus.source : getApiModeParam();
   if (src === "live") {
-    els.sourceStatusPill.textContent = "זמן אמת";
-    els.sourceStatusPill.title = `נתוני זמן אמת (${(dataStatus && dataStatus.reason) || "ok"})`;
+    els.sourceStatusPill.textContent = (dataStatus && dataStatus.status_label_he) || 'זמן אמת • לו"ז GTFS';
+    els.sourceStatusPill.title = `ספירה לאחור לפי לוח זמנים GTFS רשמי (${(dataStatus && dataStatus.reason) || "ok"})`;
     els.offlineSlotBar.classList.toggle("hidden", state.appMode === "live");
   } else {
     const slot = dataStatus && dataStatus.historical_slot;
     const slotTxt = slot ? `${slot.day_he} ${slot.period_in_he}` : "היסטוריה";
-    els.sourceStatusPill.textContent = `לא מקוון • מטמון C`;
+    els.sourceStatusPill.textContent = (dataStatus && dataStatus.status_label_he) || "לא מקוון • מטמון C";
     els.sourceStatusPill.classList.add("source-offline");
     els.sourceStatusPill.title = `מקור: ${src} (${(dataStatus && dataStatus.reason) || "offline"}) | ${slotTxt}`;
     els.offlineSlotBar.classList.remove("hidden");
   }
 }
 
-function setAppDemoMode(nextMode) {
-  state.appMode = nextMode;
+function setAppDemoMode(nextMode, isGpsDisrupted = false) {
+  const normalized = nextMode === "live" ? "live" : "offline";
+  state.appMode = normalized;
+  state.gpsDisrupted = normalized === "offline" && Boolean(isGpsDisrupted);
   els.demoModeBar.querySelectorAll(".demo-mode-btn").forEach((btn) => {
-    btn.classList.toggle("active", btn.getAttribute("data-demo-mode") === nextMode);
+    btn.classList.toggle("active", btn.getAttribute("data-demo-mode") === normalized);
   });
-  els.offlineSlotBar.classList.toggle("hidden", nextMode === "live");
+  els.offlineSlotBar.classList.toggle("hidden", normalized === "live");
 }
 
 function reloadActiveTab() {
@@ -234,7 +252,7 @@ function reloadActiveTab() {
 }
 
 async function handleGpsDisruptionFallback(lat, lon) {
-  setAppDemoMode("gps_disruption");
+  setAppDemoMode("offline", true);
   updateSourceStatusPill({ source: "c_cache_historical", reason: "gps_disruption" });
   showToast(
     `זוהה שיבוש GPS (${lat.toFixed(4)}, ${lon.toFixed(4)} מחוץ לירושלים). עובר למצב לא מקוון ולמיקום ברירת המחדל (${DEFAULT_LOCATION.label}).`,
@@ -295,7 +313,7 @@ function renderRouteHistory() {
       const summary = top
         ? top.is_walk_only
           ? `הליכה (${top.total_duration_min}\u00A0דק')`
-          : `קו ${escapeHtml(top.lines.join(" ← "))} (${top.total_duration_min}\u00A0דק')`
+          : `קו ${top.lines.map((ln) => formatLineLtrSpan(ln)).join(" ← ")} (${top.total_duration_min}\u00A0דק')`
         : "";
       return `
         <button type="button" class="history-item-btn" data-hist-idx="${idx}">
@@ -489,27 +507,40 @@ async function applyUserLocation(lat, lon, label) {
   }
 }
 
-async function fetchStops() {
+async function fetchStops(options = {}) {
   const params = new URLSearchParams();
   if (state.userLocation) {
     params.set("lat", state.userLocation.lat);
     params.set("lon", state.userLocation.lon);
   }
-  const url = params.toString() ? `/api/stops?${params}` : "/api/stops";
-  const resp = await fetch(url);
+  const queryText = options.query !== undefined ? options.query : state.stopSearchQuery.trim();
+  if (queryText) {
+    params.set("q", queryText);
+    params.set("limit", "60");
+  } else if (options.useViewport !== false) {
+    const b = map.getBounds();
+    params.set("min_lat", b.getSouth().toFixed(5));
+    params.set("max_lat", b.getNorth().toFixed(5));
+    params.set("min_lon", b.getWest().toFixed(5));
+    params.set("max_lon", b.getEast().toFixed(5));
+    params.set("limit", "200");
+  } else {
+    params.set("limit", "200");
+  }
+
+  const resp = await fetch(`/api/stops?${params}`);
   const data = await resp.json();
 
   state.stops = data.stops || [];
-  state.stopsById = {};
-  state.stopsByNameEn = {};
-  state.nearestStopId = data.nearest_stop_id;
-
   state.stops.forEach((s) => {
     state.stopsById[s.stop_id] = s;
     if (s.name_en) {
       state.stopsByNameEn[s.name_en] = getStopNameHe(s);
     }
   });
+  if (!queryText && data.nearest_stop_id) {
+    state.nearestStopId = data.nearest_stop_id;
+  }
 
   populateRouteSelects();
   updateViewportStopDropdown();
@@ -518,7 +549,7 @@ async function fetchStops() {
 
 function populateRouteSelects() {
   const prevOrigin = els.originSelect.value || "gps";
-  const prevDest = els.destSelect.value || "stop:1953";
+  const prevDest = els.destSelect.value || "campus";
 
   function fillPointSelect(selectEl, customPoint, defaultVal) {
     selectEl.innerHTML = "";
@@ -534,17 +565,35 @@ function populateRouteSelects() {
       customOpt.textContent = `${customPoint.label} (${customPoint.lat.toFixed(4)}, ${customPoint.lon.toFixed(4)})`;
       selectEl.appendChild(customOpt);
     }
-    const centerOpt = document.createElement("option");
-    centerOpt.value = "campus";
-    centerOpt.textContent = CAMPUS_CENTER.label;
-    selectEl.appendChild(centerOpt);
+    PRESET_LANDMARKS.forEach((lm) => {
+      const lmOpt = document.createElement("option");
+      lmOpt.value = lm.key;
+      lmOpt.textContent = lm.label;
+      selectEl.appendChild(lmOpt);
+    });
 
-    state.stops.forEach((stop) => {
+    state.stops.slice(0, 60).forEach((stop) => {
       const opt = document.createElement("option");
       opt.value = `stop:${stop.stop_id}`;
-      opt.textContent = `תחנה ${stop.stop_id} — ${getStopNameHe(stop)}`;
+      const lrPrefix = stop.is_light_rail ? "רכבת קלה • " : "";
+      opt.textContent = `${lrPrefix}תחנה ${stop.stop_id} — ${getStopNameHe(stop)}`;
       selectEl.appendChild(opt);
     });
+
+    if (
+      defaultVal &&
+      defaultVal.startsWith("stop:") &&
+      !Array.from(selectEl.options).some((o) => o.value === defaultVal)
+    ) {
+      const savedStop = state.stopsById[defaultVal.slice(5)];
+      if (savedStop) {
+        const opt = document.createElement("option");
+        opt.value = defaultVal;
+        const lrPrefix = savedStop.is_light_rail ? "רכבת קלה • " : "";
+        opt.textContent = `${lrPrefix}תחנה ${savedStop.stop_id} — ${getStopNameHe(savedStop)}`;
+        selectEl.appendChild(opt);
+      }
+    }
 
     const hasVal = Array.from(selectEl.options).some((o) => o.value === defaultVal);
     if (hasVal) {
@@ -640,22 +689,34 @@ function renderStopMarkers() {
         icon: pinIcon,
         zIndexOffset: isNearbyEnabled ? 500 : 100,
       }).addTo(stopLayer);
+    } else if (stop.is_light_rail) {
+      const lrSize = isSelected && state.mode === "stop" ? 20 : 16;
+      const lrIcon = L.divIcon({
+        className: "lr-pin-wrapper",
+        html: `<div class="lr-map-pin ${isSelected && state.mode === "stop" ? "lr-selected" : ""}"></div>`,
+        iconSize: [lrSize, lrSize],
+        iconAnchor: [lrSize / 2, lrSize / 2],
+      });
+      marker = L.marker([stop.lat, stop.lon], {
+        icon: lrIcon,
+        zIndexOffset: 300,
+      }).addTo(stopLayer);
     } else {
-      let radius = 7;
+      let radius = 6.5;
       let fillColor = "#0f766e";
-      let fillOpacity = 0.9;
-      let weight = 2;
+      let fillOpacity = 0.88;
+      let weight = 1.8;
 
       if (isNearbyMode) {
         fillColor = "#94a3b8";
-        radius = 5;
-        fillOpacity = 0.45;
-        weight = 1.5;
+        radius = 4.5;
+        fillOpacity = 0.4;
+        weight = 1;
       } else if (state.mode === "stop") {
-        radius = isSelected ? 10 : 7;
+        radius = isSelected ? 10 : 6.5;
         fillColor = isSelected ? "#ea580c" : isNearest ? "#1D4ED8" : "#0f766e";
       } else {
-        radius = isNearest ? 8 : 6.5;
+        radius = isNearest ? 8 : 6;
         fillColor = isNearest ? "#1D4ED8" : "#0f766e";
       }
 
@@ -669,8 +730,13 @@ function renderStopMarkers() {
       }).addTo(stopLayer);
     }
 
+    const lrBadgeTxt = stop.is_light_rail ? "רכבת קלה • " : "";
+    const tooltipLinesHtml = (stop.lines || [])
+      .slice(0, 12)
+      .map((ln) => `<bdi dir="ltr" class="line-token">${escapeHtml(ln)}</bdi>`)
+      .join(", ");
     marker.bindTooltip(
-      `<strong>תחנה ${escapeHtml(stop.stop_id)}</strong><br>${escapeHtml(getStopNameHe(stop))}<br>קווים: <span dir="ltr">${escapeHtml(stop.lines.join(", "))}</span>`,
+      `<strong>${lrBadgeTxt}תחנה ${escapeHtml(stop.stop_id)}</strong><br>${escapeHtml(getStopNameHe(stop))}<br>קווים: <span dir="ltr">${tooltipLinesHtml}</span>`,
       { direction: "top" }
     );
 
@@ -683,14 +749,30 @@ function renderStopMarkers() {
       }
       if (state.mapPickMode === "origin") {
         state.customOrigin = null;
-        els.originSelect.value = `stop:${stop.stop_id}`;
+        const val = `stop:${stop.stop_id}`;
+        if (!Array.from(els.originSelect.options).some((o) => o.value === val)) {
+          const opt = document.createElement("option");
+          opt.value = val;
+          const lrPrefix = stop.is_light_rail ? "רכבת קלה • " : "";
+          opt.textContent = `${lrPrefix}תחנה ${stop.stop_id} — ${getStopNameHe(stop)}`;
+          els.originSelect.appendChild(opt);
+        }
+        els.originSelect.value = val;
         setMapPickMode(null);
         switchMode("route");
         return;
       }
       if (state.mapPickMode === "dest") {
         state.customDest = null;
-        els.destSelect.value = `stop:${stop.stop_id}`;
+        const val = `stop:${stop.stop_id}`;
+        if (!Array.from(els.destSelect.options).some((o) => o.value === val)) {
+          const opt = document.createElement("option");
+          opt.value = val;
+          const lrPrefix = stop.is_light_rail ? "רכבת קלה • " : "";
+          opt.textContent = `${lrPrefix}תחנה ${stop.stop_id} — ${getStopNameHe(stop)}`;
+          els.destSelect.appendChild(opt);
+        }
+        els.destSelect.value = val;
         setMapPickMode(null);
         switchMode("route");
         return;
@@ -842,6 +924,76 @@ function renderNearbyContent() {
   }
 }
 
+function isLightRailLineLabel(label) {
+  const txt = String(label || "").replace(/[\u2066\u2069]/g, "").trim();
+  if (!txt) return false;
+  if (txt.includes('רק"ל')) return true;
+  const parts = txt.split("/").map((p) => p.trim().split(" ")[0]);
+  return parts.length > 0 && parts.every((p) => /^L\d/i.test(p));
+}
+
+function isolateBidiPlainText(label) {
+  const clean = String(label || "").replace(/[\u2066\u2069]/g, "").trim();
+  if (!clean) return "";
+  const overflowMatch = clean.match(/^(.*?)\s+(\+\d+)$/);
+  const mainPart = overflowMatch ? overflowMatch[1] : clean;
+  const overflowPart = overflowMatch ? overflowMatch[2] : "";
+  const tokens = mainPart
+    .split(/\s*\/\s*/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .map((t) => (/[\u0590-\u05ff]/.test(t) ? `\u2066${t}\u2069` : t));
+  const joined = tokens.join(" / ");
+  return overflowPart ? `${joined} \u2066${overflowPart}\u2069` : joined;
+}
+
+function formatIsolatedLineTokensHtml(label) {
+  const clean = String(label || "").replace(/[\u2066\u2069]/g, "").trim();
+  if (!clean) return "";
+  const overflowMatch = clean.match(/^(.*?)\s+(\+\d+)$/);
+  const mainPart = overflowMatch ? overflowMatch[1] : clean;
+  const overflowPart = overflowMatch ? overflowMatch[2] : "";
+  const tokens = mainPart
+    .split(/\s*\/\s*/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const tokensHtml = tokens
+    .map((t) => `<bdi dir="ltr" class="line-token">${escapeHtml(t)}</bdi>`)
+    .join(" / ");
+  if (overflowPart) {
+    return `${tokensHtml} <bdi dir="ltr" class="line-token">${escapeHtml(overflowPart)}</bdi>`;
+  }
+  return tokensHtml;
+}
+
+function formatLineLtrSpan(label) {
+  return `<span dir="ltr" class="ltr-inline">${formatIsolatedLineTokensHtml(label)}</span>`;
+}
+
+function formatLiveOrFrequencyBadge(item) {
+  if (!item) return "";
+  if (item.is_live && item.live_countdown_he) {
+    const freqTooltip = `תדירות: כל ${item.frequency} דק'`;
+    return `<span class="live-eta-badge has-tooltip" title="${escapeHtml(freqTooltip)}" data-tooltip="${escapeHtml(freqTooltip)}" tabindex="0"><span class="live-dot"></span>${escapeHtml(item.live_countdown_he)}</span>`;
+  }
+  return `<span class="metric-chip freq-chip">כל ${item.frequency}\u00A0דק'</span>`;
+}
+
+function formatDurationBadge(durationMin) {
+  const tip = "זמן לתחנה סופית";
+  return `<span class="metric-chip duration-chip has-tooltip" title="${tip}" data-tooltip="${tip}" tabindex="0"><svg class="target-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="5"></circle><circle cx="12" cy="12" r="1.5" fill="currentColor"></circle></svg><span>${durationMin}\u00A0דק'</span></span>`;
+}
+
+function formatLineSummaryHtml(item) {
+  const op = localizeOperator(item.operator);
+  const summary =
+    (item.route_summary_he && String(item.route_summary_he).trim()) ||
+    (item.origin && item.destination ? `${item.origin} ← ${item.destination}` : op);
+  const fullRoute = (item.full_route_he && String(item.full_route_he).trim()) || summary;
+  const tooltip = fullRoute && op ? `${fullRoute} • מפעיל: ${op}` : fullRoute || op;
+  return `<span class="compact-line-summary" title="${escapeHtml(tooltip)}">${escapeHtml(summary)}</span>`;
+}
+
 function renderNearbyFlatList() {
   const visibleLines = state.nearbyFlatLines;
 
@@ -857,20 +1009,19 @@ function renderNearbyFlatList() {
         <div class="flat-line-top">
           <div class="compact-line-left">
             <span class="color-dot" style="background: ${escapeHtml(item.stop_color)};"></span>
-            <span class="line-badge" style="background: ${escapeHtml(item.stop_color)};">${escapeHtml(item.name)}</span>
-            <span class="compact-line-op">${escapeHtml(localizeOperator(item.operator))}</span>
+            <span class="line-badge ${item.is_light_rail || isLightRailLineLabel(item.display_name) ? "line-badge-lr" : ""}" dir="ltr" style="${item.is_light_rail || isLightRailLineLabel(item.display_name) ? "" : `background: ${escapeHtml(item.stop_color)};`}">${formatIsolatedLineTokensHtml(item.display_name || item.name)}</span>
+            ${formatLineSummaryHtml(item)}
           </div>
           <div class="compact-line-metrics">
-            <span class="metric-chip">${item.duration}\u00A0דק'</span>
-            <span class="metric-chip">${formatMetersHe(item.stop_walk_distance_m)}</span>
-            <span class="metric-chip">כל ${item.frequency}\u00A0דק'</span>
+            ${formatLiveOrFrequencyBadge(item)}
+            ${formatDurationBadge(item.duration)}
           </div>
         </div>
         <div class="flat-stop-meta">
           <span class="color-dot" style="background: ${escapeHtml(item.stop_color)}; width:7px; height:7px;"></span>
           <span>${escapeHtml(item.stop_name_he || item.stop_name_en)} • תחנה ${escapeHtml(item.stop_id)} • ${formatMetersHe(item.stop_walk_distance_m)}</span>
         </div>
-        ${item.historical_badge_he ? `<div class="hist-micro-badge">${escapeHtml(item.historical_badge_he)}</div>` : ""}
+        ${item.historical_badge_he && !item.is_live ? `<div class="hist-micro-badge">${escapeHtml(item.historical_badge_he)}</div>` : ""}
       </div>
     `
     )
@@ -933,13 +1084,12 @@ function renderNearbyGroups() {
           (line) => `
           <div class="compact-line-row">
             <div class="compact-line-left">
-              <span class="line-badge" style="background: ${escapeHtml(group.color)};">${escapeHtml(line.name)}</span>
-              <span class="compact-line-op">${escapeHtml(localizeOperator(line.operator))}</span>
+              <span class="line-badge ${line.is_light_rail || isLightRailLineLabel(line.display_name) ? "line-badge-lr" : ""}" dir="ltr" style="${line.is_light_rail || isLightRailLineLabel(line.display_name) ? "" : `background: ${escapeHtml(group.color)};`}">${formatIsolatedLineTokensHtml(line.display_name || line.name)}</span>
+              ${formatLineSummaryHtml(line)}
             </div>
             <div class="compact-line-metrics">
-              <span class="metric-chip">${line.duration}\u00A0דק'</span>
-              <span class="metric-chip">${formatMetersHe(line.distance)}</span>
-              <span class="metric-chip">כל ${line.frequency}\u00A0דק'</span>
+              ${formatLiveOrFrequencyBadge(line)}
+              ${formatDurationBadge(line.duration)}
             </div>
           </div>
           ${line.historical_badge_he && !line.is_live ? `<div class="hist-micro-badge">${escapeHtml(line.historical_badge_he)}</div>` : ""}
@@ -1047,21 +1197,19 @@ async function loadStopLines() {
       (line) => `
       <div class="card">
         <div class="card-top">
-          <div class="inline-row">
-            <span class="line-badge">${escapeHtml(line.name)}</span>
-            <strong>${escapeHtml(localizeOperator(line.operator))}</strong>
+          <div class="compact-line-left">
+            <span class="line-badge ${line.is_light_rail || isLightRailLineLabel(line.display_name) ? "line-badge-lr" : ""}" dir="ltr">${formatIsolatedLineTokensHtml(line.display_name || line.name)}</span>
+            ${formatLineSummaryHtml(line)}
           </div>
-          <span class="pill pill-direct">${line.duration} דק'</span>
+          <div class="compact-line-metrics">
+            ${formatLiveOrFrequencyBadge(line)}
+            ${formatDurationBadge(line.duration)}
+          </div>
         </div>
-        <div class="metrics-row">
-          <span class="metric-chip">זמן: ${line.duration} דק'</span>
-          <span class="metric-chip">מרחק קו: ${line.distance} מ'</span>
-          <span class="metric-chip">כל ${line.frequency} דק'</span>
+        <div class="card-meta" style="text-align:right;">
+          ${escapeHtml(line.full_route_he || `${line.origin}${line.destination ? ` ← ${line.destination}` : ""}`)}${line.operator ? ` • ${escapeHtml(localizeOperator(line.operator))}` : ""}
         </div>
-        <div class="card-meta" dir="ltr" style="text-align:right;">
-          ${escapeHtml(line.origin)} &rarr; ${escapeHtml(line.destination)}
-        </div>
-        ${line.historical_badge_he ? `<div class="hist-micro-badge">${escapeHtml(line.historical_badge_he)}</div>` : ""}
+        ${line.historical_badge_he && !line.is_live ? `<div class="hist-micro-badge">${escapeHtml(line.historical_badge_he)}</div>` : ""}
       </div>
     `
     )
@@ -1089,12 +1237,13 @@ function resolvePointSelection(selectVal, customPoint, fallbackLabel) {
       label: customPoint.label,
     };
   }
-  if (selectVal === "campus") {
+  const preset = PRESET_LANDMARKS.find((lm) => lm.key === selectVal);
+  if (preset) {
     return {
       originOrDest: "coords",
-      lat: CAMPUS_CENTER.lat,
-      lon: CAMPUS_CENTER.lon,
-      label: CAMPUS_CENTER.label,
+      lat: preset.lat,
+      lon: preset.lon,
+      label: preset.label,
     };
   }
   if (selectVal && selectVal.startsWith("stop:")) {
@@ -1122,7 +1271,7 @@ function buildHebrewDurationFormula(route) {
       waitIndex += 1;
       return waitIndex > 1 ? `המתנת החלפה ${mins} דק'` : `המתנה ${mins} דק'`;
     }
-    return `קו ${escapeHtml(leg.line)} (${mins} דק')`;
+    return `קו ${formatLineLtrSpan(leg.line)} (${mins} דק')`;
   });
 
   return `${parts.join(" + ")} = <span class="formula-total">סה"כ ${route.total_duration_min} דק'</span>`;
@@ -1145,14 +1294,15 @@ function describeLegHebrew(leg, waitIndex) {
     return `הליכה לתחנה: ${escapeHtml(fromHe)} &larr; ${escapeHtml(toHe)}`;
   }
 
+  const lineSpan = formatLineLtrSpan(leg.line);
   if (leg.type === "wait") {
     if (waitIndex > 1) {
-      return `החלפה בתחנת ${escapeHtml(fromHe)} — המתנה לקו ${escapeHtml(leg.line)}`;
+      return `החלפה בתחנת ${escapeHtml(fromHe)} — המתנה לקו ${lineSpan}`;
     }
-    return `המתנה לקו ${escapeHtml(leg.line)} בתחנת ${escapeHtml(fromHe)}`;
+    return `המתנה לקו ${lineSpan} בתחנת ${escapeHtml(fromHe)}`;
   }
 
-  return `נסיעה בקו ${escapeHtml(leg.line)} (${escapeHtml(fromHe)} &larr; ${escapeHtml(toHe)}, ${leg.stop_count} תחנות, כל ${leg.frequency_min} דק')`;
+  return `נסיעה בקו ${lineSpan} מתחנת ${escapeHtml(fromHe)} עד תחנת ${escapeHtml(toHe)} (${leg.stop_count} תחנות, כל ${leg.frequency_min} דק')`;
 }
 
 async function loadRoutes(saveToHistory = true) {
@@ -1255,7 +1405,21 @@ function renderRouteCards() {
         `;
       } else {
         const badges = route.lines
-          .map((ln, i) => `<span class="line-badge ${i > 0 ? "line-badge-alt" : ""}">${escapeHtml(ln)}</span>`)
+          .map((ln, i) => {
+            const isLr = isLightRailLineLabel(ln);
+            const isMerged = String(ln).includes(" / ");
+            const cls = [
+              isLr ? "line-badge-lr" : i > 0 ? "line-badge-alt" : "",
+              isMerged ? "line-badge-merged" : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
+            const fullAlts =
+              Array.isArray(route.leg_alternatives) && Array.isArray(route.leg_alternatives[i])
+                ? isolateBidiPlainText(route.leg_alternatives[i].join(" / "))
+                : isolateBidiPlainText(String(ln));
+            return `<span class="line-badge ${cls}" dir="ltr" title="קווים חלופיים: ${escapeHtml(fullAlts)}">${formatIsolatedLineTokensHtml(ln)}</span>`;
+          })
           .join(`<span style="font-weight:700;color:#64748b;">&larr;</span>`);
         headerLeftHtml = `<strong style="font-size:0.75rem;color:#64748b;">#${idx + 1}</strong>${badges}`;
         typePillHtml =
@@ -1274,9 +1438,11 @@ function renderRouteCards() {
       const legsHtml = route.legs
         .map((leg) => {
           let cls = `leg-${leg.type}`;
+          let dotHtml = "";
           if (leg.type === "bus") {
             busLegIdx += 1;
-            cls = busLegIdx === 1 ? "leg-bus" : "leg-bus-2";
+            cls = busLegIdx === 1 ? "leg-transit-1" : "leg-transit-2";
+            dotHtml = `<span class="leg-color-dot ${busLegIdx === 1 ? "leg-dot-1" : "leg-dot-2"}" aria-hidden="true"></span>`;
           } else if (leg.type === "wait") {
             waitIdx += 1;
           }
@@ -1287,7 +1453,7 @@ function renderRouteCards() {
               ? `${leg.duration_min} דק' (${leg.distance_m} מ')`
               : `${leg.duration_min} דק'`;
 
-          return `<div class="leg-item ${cls}"><span>${detail}</span><span class="leg-stat">${stat}</span></div>`;
+          return `<div class="leg-item ${cls}"><span>${dotHtml}${detail}</span><span class="leg-stat">${stat}</span></div>`;
         })
         .join("");
 
@@ -1319,14 +1485,51 @@ function renderRouteCards() {
   });
 }
 
+const ROUTE_LEG_COLORS = [
+  "#FACC15", // Leg 1: Bright Yellow
+  "#06B6D4", // Leg 2: Vivid Cyan / Teal
+];
+
 function drawSelectedRoute(route) {
   routeLayer.clearLayers();
   const bounds = [];
-  let busCount = 0;
+  const routeStops = new Map();
+  const hasTransfer = Number(route.transfers || 0) >= 1;
+  let transitLegIdx = 0;
+
+  function registerRouteStop(pt, stopId, roleLabel, isKeyStop, fillColor, isTransferStop) {
+    if (!pt || pt.length < 2) return;
+    const key = stopId ? `id:${stopId}` : `${Number(pt[0]).toFixed(5)},${Number(pt[1]).toFixed(5)}`;
+    const existing = routeStops.get(key);
+    if (!existing) {
+      routeStops.set(key, {
+        pt,
+        stopId: stopId || null,
+        roleLabel,
+        isKeyStop: Boolean(isKeyStop),
+        fillColor,
+        isTransferStop: Boolean(isTransferStop),
+      });
+    } else {
+      if (isTransferStop) {
+        existing.isTransferStop = true;
+        existing.isKeyStop = true;
+        existing.roleLabel = roleLabel;
+      } else if (isKeyStop && !existing.isKeyStop) {
+        existing.isKeyStop = true;
+        existing.roleLabel = roleLabel;
+        existing.fillColor = fillColor;
+      }
+    }
+  }
 
   route.legs.forEach((leg) => {
-    if (!leg.coords || leg.coords.length < 2) return;
-    leg.coords.forEach((pt) => bounds.push(pt));
+    const polyCoords =
+      leg.type === "bus" && Array.isArray(leg.geometry) && leg.geometry.length >= 2
+        ? leg.geometry
+        : leg.coords;
+    if (!polyCoords || polyCoords.length < 2) return;
+    polyCoords.forEach((pt) => bounds.push(pt));
 
     if (leg.type === "walk") {
       const walkTitle =
@@ -1335,25 +1538,112 @@ function drawSelectedRoute(route) {
           : leg.label === "Transfer walk"
           ? "הליכת החלפה"
           : "הליכה";
-      L.polyline(leg.coords, {
-        color: "#475569",
-        weight: route.is_walk_only ? 5 : 4,
+      L.polyline(polyCoords, {
+        pane: "selectedRouteLinePane",
+        color: "#111827",
+        weight: route.is_walk_only ? 5.5 : 4.5,
         dashArray: "6, 8",
         opacity: 0.92,
       })
         .bindTooltip(`${walkTitle}: ${leg.distance_m} מ' (${leg.duration_min} דק')`)
         .addTo(routeLayer);
     } else if (leg.type === "bus") {
-      busCount += 1;
-      const color = busCount === 1 ? "#0f766e" : "#ea580c";
-      L.polyline(leg.coords, {
-        color,
+      const legColor = ROUTE_LEG_COLORS[transitLegIdx % ROUTE_LEG_COLORS.length];
+      const currentLegNum = transitLegIdx;
+      transitLegIdx += 1;
+
+      // Dark/black casing directly underneath distinct high-contrast leg color (Yellow -> Cyan)
+      L.polyline(polyCoords, {
+        pane: "selectedRouteLinePane",
+        color: "#111827",
+        weight: 10,
+        opacity: 0.94,
+        lineCap: "round",
+        lineJoin: "round",
+      }).addTo(routeLayer);
+
+      L.polyline(polyCoords, {
+        pane: "selectedRouteLinePane",
+        color: legColor,
         weight: 6,
-        opacity: 0.92,
+        opacity: 1,
+        lineCap: "round",
+        lineJoin: "round",
       })
-        .bindTooltip(`קו ${escapeHtml(leg.line)}: ${leg.duration_min} דק' (כל ${leg.frequency_min} דק')`)
+        .bindTooltip(`${formatLineLtrSpan(leg.line)}: ${leg.duration_min} דק' (כל ${leg.frequency_min} דק')`)
         .addTo(routeLayer);
+
+      // Register boarding, intermediate, transfer, and alighting stations at exact stop coords
+      const stopCoords = Array.isArray(leg.coords) ? leg.coords : [];
+      const pathIds = Array.isArray(leg.path_ids) ? leg.path_ids : [];
+      stopCoords.forEach((pt, idx) => {
+        bounds.push(pt);
+        const sid = pathIds[idx] || (idx === 0 ? leg.from_stop_id : idx === stopCoords.length - 1 ? leg.to_stop_id : null);
+        const isFirst = idx === 0;
+        const isLast = idx === stopCoords.length - 1;
+        const isTransferStop =
+          hasTransfer && ((currentLegNum === 0 && isLast) || (currentLegNum === 1 && isFirst));
+        const lineLtr = formatLineLtrSpan(leg.line);
+
+        let role = `תחנת ביניים (קו ${lineLtr})`;
+        if (isTransferStop) {
+          const stName = isFirst
+            ? localizePlaceName(leg.from_name, leg.from_stop_id)
+            : localizePlaceName(leg.to_name, leg.to_stop_id);
+          role = `<strong>תחנת החלפה</strong> — ${escapeHtml(stName)} (קו ${lineLtr})`;
+        } else if (isFirst) {
+          role = `עלייה לקו ${lineLtr} — ${escapeHtml(localizePlaceName(leg.from_name, leg.from_stop_id))}`;
+        } else if (isLast) {
+          role = `ירידה מקו ${lineLtr} — ${escapeHtml(localizePlaceName(leg.to_name, leg.to_stop_id))}`;
+        } else if (sid && state.stopsById[sid]) {
+          role = `${escapeHtml(getStopNameHe(state.stopsById[sid]))} (תחנה ${escapeHtml(sid)} • קו ${lineLtr})`;
+        } else if (sid) {
+          role = `תחנה ${escapeHtml(sid)} (קו ${lineLtr})`;
+        }
+        registerRouteStop(pt, sid, role, isFirst || isLast, legColor, isTransferStop);
+      });
     }
+  });
+
+  // Render regular & endpoint route stations first, then transfer stations on top
+  const regularStops = [];
+  const transferStops = [];
+  routeStops.forEach((item) => {
+    if (item.isTransferStop) {
+      transferStops.push(item);
+    } else {
+      regularStops.push(item);
+    }
+  });
+
+  regularStops.forEach((item) => {
+    const marker = L.circleMarker(item.pt, {
+      pane: "selectedRouteStopPane",
+      radius: item.isKeyStop ? 7.5 : 5.5,
+      fillColor: item.fillColor,
+      color: "#000000",
+      weight: 3,
+      fillOpacity: 1,
+      opacity: 1,
+    })
+      .bindTooltip(item.roleLabel, { direction: "top" })
+      .addTo(routeLayer);
+    marker.bringToFront();
+  });
+
+  transferStops.forEach((item) => {
+    const marker = L.circleMarker(item.pt, {
+      pane: "selectedRouteStopPane",
+      radius: 9.5,
+      fillColor: "#FFFFFF",
+      color: "#111827",
+      weight: 4,
+      fillOpacity: 1,
+      opacity: 1,
+    })
+      .bindTooltip(item.roleLabel, { direction: "top" })
+      .addTo(routeLayer);
+    marker.bringToFront();
   });
 
   if (bounds.length >= 2) {
@@ -1435,15 +1725,18 @@ els.nearbySortBar.querySelectorAll(".sort-btn").forEach((btn) => {
   });
 });
 
-/* Tab 3 events */
+/* Tab 3 events (All-Jerusalem SQLite search + viewport sync) */
 els.stopSearchInput.addEventListener("input", () => {
   state.stopSearchQuery = els.stopSearchInput.value;
-  updateViewportStopDropdown();
-  if (els.stopSelect.value && els.stopSelect.value !== state.selectedStopId) {
-    state.selectedStopId = els.stopSelect.value;
-    renderStopMarkers();
-    loadStopLines();
-  }
+  if (state.searchFetchTimer) clearTimeout(state.searchFetchTimer);
+  state.searchFetchTimer = setTimeout(async () => {
+    await fetchStops({ query: state.stopSearchQuery.trim(), useViewport: !state.stopSearchQuery.trim() });
+    if (els.stopSelect.value && els.stopSelect.value !== state.selectedStopId) {
+      state.selectedStopId = els.stopSelect.value;
+      renderStopMarkers();
+      loadStopLines();
+    }
+  }, 200);
 });
 
 els.stopSelect.addEventListener("change", () => {
@@ -1483,11 +1776,13 @@ els.stopSortBar.querySelectorAll(".sort-btn").forEach((btn) => {
   });
 });
 
-/* Map viewport sync for Tab 3 dropdown */
+/* Map viewport sync for All-Jerusalem stops (debounced) */
 map.on("moveend zoomend", () => {
-  if (state.stops.length > 0) {
-    updateViewportStopDropdown();
-  }
+  if (state.stopSearchQuery.trim()) return;
+  if (state.viewportFetchTimer) clearTimeout(state.viewportFetchTimer);
+  state.viewportFetchTimer = setTimeout(() => {
+    fetchStops({ useViewport: true });
+  }, 250);
 });
 
 /* Location toolbar & map click */
@@ -1495,20 +1790,16 @@ els.btnManualLoc.addEventListener("click", () => setMapPickMode("user_location")
 els.btnPickOrigin.addEventListener("click", () => setMapPickMode("origin"));
 els.btnPickDest.addEventListener("click", () => setMapPickMode("dest"));
 
-/* Stage 2 Demo Mode & Historical Slot Controls */
+/* Stage 2 Unified 2-State Mode Toggle & Historical Slot Controls */
 els.demoModeBar.querySelectorAll(".demo-mode-btn").forEach((btn) => {
   btn.addEventListener("click", async () => {
     const nextMode = btn.getAttribute("data-demo-mode");
-    if (nextMode === "gps_disruption") {
+    if (nextMode === "offline") {
       await handleGpsDisruptionFallback(SPOOFED_DEMO_GPS.lat, SPOOFED_DEMO_GPS.lon);
       return;
     }
-    setAppDemoMode(nextMode);
-    if (nextMode === "offline") {
-      showToast("מצב לא מקוון פעיל — נטען פרופיל היסטורי מתוך מטמון C.", 3000);
-    } else {
-      showToast("מצב זמן אמת פעיל (עם גיבוי אוטומטי למטמון C בעת תקלה).", 2800);
-    }
+    setAppDemoMode("live", false);
+    showToast('מצב זמן אמת פעיל (ספירה לאחור לפי לו"ז GTFS רשמי).', 2800);
     reloadActiveTab();
   });
 });
@@ -1540,29 +1831,78 @@ window.addEventListener("online", () => {
   }
 });
 
+function formatGpsErrorMessage(err) {
+  const code = err && typeof err.code === "number" ? err.code : "?";
+  const defaultByCode = {
+    1: "הרשאת מיקום נדחתה (PERMISSION_DENIED)",
+    2: "מיקום אינו זמין כרגע (POSITION_UNAVAILABLE)",
+    3: "פג הזמן לאיתור מיקום (TIMEOUT)",
+  };
+  const detail = (err && err.message && String(err.message).trim()) || defaultByCode[code] || "שגיאה לא ידועה";
+  return `קוד ${code}: ${detail}`;
+}
+
+async function handleGpsSuccess(pos) {
+  try {
+    const { latitude, longitude } = pos.coords;
+    if (isOutsideJerusalemBounds(latitude, longitude)) {
+      await handleGpsDisruptionFallback(latitude, longitude);
+      return;
+    }
+    if (state.appMode === "offline" && state.gpsDisrupted) {
+      setAppDemoMode("live", false);
+    }
+    map.setView([latitude, longitude], Math.max(map.getZoom(), 15));
+    await applyUserLocation(latitude, longitude, "המיקום שלי (GPS)");
+    showToast("מיקום GPS תקין עודכן והוזן אוטומטית כמוצא.", 3500);
+  } catch (err) {
+    console.error("[GPS Post-Fix Error]", err);
+    const msg = err && err.message ? err.message : String(err || "שגיאה לא ידועה");
+    showToast(`המיקום התקבל אך אירעה שגיאה בעדכון הנתונים (${msg})`, 6000);
+  }
+}
+
 els.btnGps.addEventListener("click", () => {
-  if (!navigator.geolocation) {
-    showToast("הדפדפן אינו תומך באיתור מיקום (GPS). השתמש במיקום ידני במפה.");
+  if (!window.isSecureContext) {
+    showToast("נדרש חיבור HTTPS מאובטח להפעלת GPS", 5500);
     return;
   }
-  showToast("מאתר מיקום GPS...", 2500);
+  if (!navigator.geolocation) {
+    showToast("הדפדפן אינו תומך באיתור מיקום (GPS). השתמש במיקום ידני במפה.", 5000);
+    return;
+  }
+
+  showToast("מאתר מיקום GPS...", 3000);
+
+  // Stage 1: High-accuracy GPS fix (allowing 30s cached OS fix)
   navigator.geolocation.getCurrentPosition(
-    async (pos) => {
-      const { latitude, longitude } = pos.coords;
-      if (isOutsideJerusalemBounds(latitude, longitude)) {
-        await handleGpsDisruptionFallback(latitude, longitude);
+    handleGpsSuccess,
+    (stage1Err) => {
+      console.warn("[GPS Stage 1 Failed]", stage1Err);
+      // Automatically retry Stage 2 (network/Wi-Fi low-accuracy) on POSITION_UNAVAILABLE (2) or TIMEOUT (3)
+      if (stage1Err && (stage1Err.code === 2 || stage1Err.code === 3)) {
+        showToast("מנסה איתור מיקום מהיר (Wi-Fi/רשת)...", 3500);
+        navigator.geolocation.getCurrentPosition(
+          handleGpsSuccess,
+          (stage2Err) => {
+            console.warn("[GPS Stage 2 Failed]", stage2Err);
+            showToast(
+              `איתור GPS נכשל (${formatGpsErrorMessage(stage2Err)}) — ניתן לבחור 'מיקום ידני במפה'.`,
+              6500
+            );
+          },
+          { enableHighAccuracy: false, timeout: 15000, maximumAge: 120000 }
+        );
         return;
       }
-      if (state.appMode === "gps_disruption") {
-        setAppDemoMode("live");
-      }
-      await applyUserLocation(latitude, longitude, "המיקום שלי (GPS)");
-      showToast("מיקום GPS תקין עודכן והוזן אוטומטית כמוצא.");
+
+      // Permission denied (code 1) or other immediate error: show exact diagnostic code & message
+      showToast(
+        `איתור GPS נכשל (${formatGpsErrorMessage(stage1Err)}) — ניתן לבחור 'מיקום ידני במפה'.`,
+        6500
+      );
     },
-    () => {
-      showToast("לא ניתן לאתר GPS — ניתן לבחור 'מיקום ידני במפה'.", 4500);
-    },
-    { enableHighAccuracy: true, timeout: 8000 }
+    { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 }
   );
 });
 

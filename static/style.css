@@ -76,7 +76,7 @@ html, body {
 
 .demo-mode-strip {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: 1fr 1.35fr;
   gap: 4px;
   background: #e9eff5;
   padding: 2px;
@@ -86,13 +86,14 @@ html, body {
 .demo-mode-btn {
   border: none;
   border-radius: 4px;
-  padding: 3px 4px;
+  padding: 4px 6px;
   font-family: inherit;
-  font-size: 0.72rem;
+  font-size: 0.73rem;
   font-weight: 700;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
+  white-space: nowrap;
   transition: background 0.14s, color 0.14s;
 }
 
@@ -104,10 +105,6 @@ html, body {
 
 .demo-mode-btn.active[data-demo-mode="offline"] {
   color: #b45309;
-}
-
-.demo-mode-btn.active[data-demo-mode="gps_disruption"] {
-  color: #b91c1c;
 }
 
 .offline-slot-bar {
@@ -136,9 +133,9 @@ html, body {
 }
 
 .pill-source {
-  background: #dbeafe;
-  color: #1e40af;
-  border: 1px solid #93c5fd;
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
   cursor: help;
 }
 
@@ -152,6 +149,110 @@ html, body {
   background: #fee2e2;
   color: #991b1b;
   border-color: #fca5a5;
+}
+
+/* Moovit-style Green Live Countdown Badge */
+.live-eta-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #dcfce7;
+  border: 1px solid #4ade80;
+  color: #15803d;
+  font-size: 0.74rem;
+  font-weight: 800;
+  white-space: nowrap;
+  direction: ltr;
+  unicode-bidi: isolate;
+  cursor: help;
+}
+
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #16a34a;
+  display: inline-block;
+}
+
+/* Duration Pill with Target Icon & Clean Hover Tooltips */
+.duration-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: help;
+}
+
+.target-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: #0f766e;
+}
+
+.has-tooltip {
+  position: relative;
+}
+
+.has-tooltip::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  z-index: 40;
+  background: rgba(15, 23, 42, 0.94);
+  color: #ffffff;
+  font-size: 0.69rem;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 5px;
+  white-space: nowrap;
+  direction: rtl;
+  unicode-bidi: isolate;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.25);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-2px);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.has-tooltip:hover::after,
+.has-tooltip:focus-visible::after {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Light Rail Distinct Badges & Map Pins */
+.line-badge-lr {
+  background: #4338ca !important;
+  color: #ffffff !important;
+}
+
+.leg-item.leg-lr {
+  background: #eef2ff;
+  border-right: 3px solid #4338ca;
+}
+
+.lr-pin-wrapper {
+  background: transparent;
+  border: none;
+}
+
+.lr-map-pin {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: #4338ca;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 2px 5px rgba(15, 23, 42, 0.42);
+}
+
+.lr-map-pin.lr-selected {
+  width: 20px;
+  height: 20px;
+  background: #ea580c;
 }
 
 .location-strip {
@@ -359,17 +460,60 @@ html, body {
   align-items: center;
 }
 
-.od-row {
-  display: flex;
+.od-grid {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 30px 30px;
+  grid-template-rows: 30px 30px;
+  gap: 6px 5px;
   align-items: center;
-  gap: 5px;
 }
 
 .od-label {
   font-size: 0.76rem;
   font-weight: 700;
   color: var(--muted);
-  min-width: 30px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.od-label-origin {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.od-select-origin {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.od-pin-origin {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.od-label-dest {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.od-select-dest {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.od-pin-dest {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.od-swap-btn {
+  grid-column: 4;
+  grid-row: 1 / span 2;
+  align-self: stretch;
+  justify-self: stretch;
+  width: 30px;
+  height: auto;
+  padding: 0;
 }
 
 select,
@@ -617,12 +761,20 @@ select:focus {
   align-items: center;
   gap: 7px;
   min-width: 0;
+  flex: 1;
 }
 
-.compact-line-op {
+.compact-line-op,
+.compact-line-summary {
   font-size: 0.76rem;
   font-weight: 600;
   color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+  cursor: help;
 }
 
 .compact-line-metrics {
@@ -750,6 +902,25 @@ select:focus {
   color: #fff;
   font-weight: 700;
   font-size: 0.8rem;
+  white-space: nowrap;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.line-badge-merged {
+  padding: 2px 8px;
+  letter-spacing: 0.01em;
+}
+
+.ltr-inline {
+  display: inline-block;
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-weight: 700;
+}
+
+.line-token {
+  display: inline-block;
   direction: ltr;
   unicode-bidi: isolate;
 }
@@ -944,14 +1115,35 @@ select:focus {
   background: #f8fafc;
 }
 
-.leg-item.leg-bus {
-  background: #f0fdfa;
-  border-right: 3px solid var(--primary);
+.leg-item.leg-bus,
+.leg-item.leg-transit-1 {
+  background: #fefce8;
+  border-right: 4px solid #eab308;
 }
 
-.leg-item.leg-bus-2 {
-  background: #fff7ed;
-  border-right: 3px solid var(--accent);
+.leg-item.leg-bus-2,
+.leg-item.leg-transit-2 {
+  background: #ecfeff;
+  border-right: 4px solid #06b6d4;
+}
+
+.leg-color-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid #111827;
+  margin-left: 5px;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.leg-dot-1 {
+  background: #facc15;
+}
+
+.leg-dot-2 {
+  background: #06b6d4;
 }
 
 .leg-item.leg-walk {
