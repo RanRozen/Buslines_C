@@ -754,6 +754,71 @@ def test_no_backtracking_uturn_and_light_rail_sibling_platforms():
                 ), f"Found forbidden southbound U-turn route: {r['lines']} -> {bus_legs}"
 
 
+def test_click_counter_top10_history_and_offline_badge():
+    """
+    Verify click-counter Top 10 route history (`POST /api/history/click` sorted by
+    click_count DESC, last_clicked DESC, capped at 10) and frontend offline status
+    badge + click-only history recording.
+    """
+    from history_store import MAX_HISTORY_ITEMS, RouteHistoryStore
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        store = RouteHistoryStore(history_file=Path(tmpdir) / "hist.json", max_items=MAX_HISTORY_ITEMS)
+        # Insert 11 routes once each, then click Route 2 three times and Route 5 twice
+        for i in range(11):
+            store.record_route(
+                origin={"lat": 31.77 + i * 0.001, "lon": 35.19, "label": f"O{i}"},
+                destination={"lat": 31.78, "lon": 35.20, "label": "D"},
+                sort_by="duration",
+                top_route={"lines": [str(10 + i)], "transfers": 0, "total_duration_min": 15},
+            )
+        for _ in range(2):
+            store.record_route(
+                origin={"lat": 31.77 + 2 * 0.001, "lon": 35.19, "label": "O2"},
+                destination={"lat": 31.78, "lon": 35.20, "label": "D"},
+                sort_by="duration",
+                top_route={"lines": ["12"], "transfers": 0, "total_duration_min": 15},
+            )
+        store.record_route(
+            origin={"lat": 31.77 + 5 * 0.001, "lon": 35.19, "label": "O5"},
+            destination={"lat": 31.78, "lon": 35.20, "label": "D"},
+            sort_by="duration",
+            top_route={"lines": ["15"], "transfers": 0, "total_duration_min": 15},
+        )
+        ranked = store.list_history()
+        assert len(ranked) == MAX_HISTORY_ITEMS
+        assert ranked[0]["origin"]["label"] == "O2" and ranked[0]["click_count"] == 3
+        assert ranked[1]["origin"]["label"] == "O5" and ranked[1]["click_count"] == 2
+
+    # Flask POST /api/history/click endpoint validation & click increment
+    client = app.test_client()
+    assert client.post("/api/history/click", json={}).status_code == 400
+    from web_app import history_store as app_hs
+
+    prev_file = app_hs._file
+    with tempfile.TemporaryDirectory() as tmpdir:
+        app_hs._file = Path(tmpdir) / "api_hist.json"
+        try:
+            body = {
+                "origin": {"lat": 31.7885, "lon": 35.2026, "label": "תחנה מרכזית"},
+                "destination": {"lat": 31.7744, "lon": 35.1978, "label": "גבעת רם"},
+                "sort_by": "duration",
+                "top_summary": {"lines": ["L3 / L4"], "transfers": 0, "total_duration_min": 12},
+            }
+            r1 = client.post("/api/history/click", json=body)
+            r2 = client.post("/api/history/click", json=body)
+            assert r1.status_code == 200 and r2.status_code == 200
+            assert r2.get_json()["entry"]["click_count"] == 2
+        finally:
+            app_hs._file = prev_file
+
+    # Frontend checks: unified status badge + click-only history (no auto-save on /api/routes)
+    app_js = (Path(__file__).resolve().parent / "static" / "app.js").read_text(encoding="utf-8")
+    assert "function updateConnectionStatusBadge(" in app_js
+    assert "function recordRouteClick(" in app_js
+    assert 'save_history: "0"' in app_js
+
+
 def run_all_tests():
     tests = [
         test_clock_based_live_countdown,
@@ -767,6 +832,7 @@ def run_all_tests():
         test_shapes_simplification_and_slicing,
         test_bidi_isolation_for_merged_hebrew_lines,
         test_no_backtracking_uturn_and_light_rail_sibling_platforms,
+        test_click_counter_top10_history_and_offline_badge,
         test_real_jerusalem_db_integration_and_viewport,
     ]
     print(f"Running {len(tests)} All-Jerusalem DB & real-time tests...")

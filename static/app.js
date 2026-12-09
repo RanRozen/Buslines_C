@@ -36,6 +36,7 @@ const PRESET_LANDMARKS = [
 
 const LOCAL_HISTORY_STORAGE_KEY = "givat_ram_route_history_v1";
 const LOCAL_ROUTE_PAYLOADS_KEY = "givat_ram_route_payloads_v1";
+const MAX_HISTORY_ITEMS = 10;
 const NEARBY_LINES_RADIUS_M = 500;
 const MAX_NEARBY_RADIUS_STOPS = 25;
 
@@ -66,6 +67,9 @@ const state = {
   // Tab 1: מסלול
   routeSort: "duration",
   lastRoutes: [],
+  lastRoutesPayload: null,
+  lastRoutesOrigin: null,
+  lastRoutesDest: null,
   selectedRouteId: null,
 
   // Tab 2: קווים (5 תחנות קרובות — קיבוץ או רשימה מאוחדת)
@@ -209,29 +213,49 @@ function appendStage2QueryParams(params) {
   if (state.histPeriod) params.set("hist_period", state.histPeriod);
 }
 
-function updateSourceStatusPill(dataStatus) {
+function updateConnectionStatusBadge(serverMode = null, isFromOfflineFallback = false) {
   els.sourceStatusPill.classList.remove("source-offline", "source-gps-alert");
-  if (state.appMode === "offline" && state.gpsDisrupted) {
-    els.sourceStatusPill.textContent = "לא מקוון • שיבוש GPS";
-    els.sourceStatusPill.classList.add("source-gps-alert");
-    els.sourceStatusPill.title = "מצב לא מקוון / שיבוש GPS — מציג נתונים ממטמון C והיסטוריה";
+
+  const modeObj =
+    serverMode && typeof serverMode === "object"
+      ? serverMode
+      : typeof serverMode === "string"
+      ? { source: serverMode }
+      : null;
+  const serverSource = modeObj && modeObj.source ? String(modeObj.source).toLowerCase() : null;
+
+  const isOffline =
+    !navigator.onLine ||
+    state.appMode === "offline" ||
+    Boolean(isFromOfflineFallback) ||
+    (serverSource !== null && serverSource !== "live");
+
+  if (isOffline) {
+    els.sourceStatusPill.textContent = "לא מקוון";
+    if (state.gpsDisrupted) {
+      els.sourceStatusPill.classList.add("source-gps-alert");
+      els.sourceStatusPill.title = "מצב לא מקוון / שיבוש GPS — מציג נתונים ממטמון C והיסטוריה";
+    } else {
+      els.sourceStatusPill.classList.add("source-offline");
+      const slot = modeObj && modeObj.historical_slot;
+      const slotTxt = slot ? ` | ${slot.day_he} ${slot.period_in_he}` : "";
+      const offlineReason = !navigator.onLine
+        ? "אין חיבור לאינטרנט — עובד על נתוני מטמון שמורים"
+        : `מצב לא מקוון • מטמון C${slotTxt}`;
+      els.sourceStatusPill.title = offlineReason;
+    }
     els.offlineSlotBar.classList.remove("hidden");
     return;
   }
 
-  const src = dataStatus && dataStatus.source ? dataStatus.source : getApiModeParam();
-  if (src === "live") {
-    els.sourceStatusPill.textContent = (dataStatus && dataStatus.status_label_he) || 'זמן אמת • לו"ז GTFS';
-    els.sourceStatusPill.title = `ספירה לאחור לפי לוח זמנים GTFS רשמי (${(dataStatus && dataStatus.reason) || "ok"})`;
-    els.offlineSlotBar.classList.toggle("hidden", state.appMode === "live");
-  } else {
-    const slot = dataStatus && dataStatus.historical_slot;
-    const slotTxt = slot ? `${slot.day_he} ${slot.period_in_he}` : "היסטוריה";
-    els.sourceStatusPill.textContent = (dataStatus && dataStatus.status_label_he) || "לא מקוון • מטמון C";
-    els.sourceStatusPill.classList.add("source-offline");
-    els.sourceStatusPill.title = `מקור: ${src} (${(dataStatus && dataStatus.reason) || "offline"}) | ${slotTxt}`;
-    els.offlineSlotBar.classList.remove("hidden");
-  }
+  els.sourceStatusPill.textContent =
+    (modeObj && modeObj.status_label_he) || 'זמן אמת • לו"ז GTFS';
+  els.sourceStatusPill.title = `ספירה לאחור לפי לוח זמנים GTFS רשמי (${(modeObj && modeObj.reason) || "ok"})`;
+  els.offlineSlotBar.classList.add("hidden");
+}
+
+function updateSourceStatusPill(dataStatus, isFromOfflineFallback = false) {
+  updateConnectionStatusBadge(dataStatus, isFromOfflineFallback);
 }
 
 function setAppDemoMode(nextMode, isGpsDisrupted = false) {
@@ -242,6 +266,7 @@ function setAppDemoMode(nextMode, isGpsDisrupted = false) {
     btn.classList.toggle("active", btn.getAttribute("data-demo-mode") === normalized);
   });
   els.offlineSlotBar.classList.toggle("hidden", normalized === "live");
+  updateConnectionStatusBadge();
 }
 
 function reloadActiveTab() {
@@ -421,27 +446,173 @@ function buildOfflineFallbackPayloadFromHistory(entry) {
   };
 }
 
+function rankTopHistoryItems(items) {
+  if (!Array.isArray(items)) return [];
+  return [...items]
+    .filter((item) => item && item.pair_key && item.origin && item.destination)
+    .sort((a, b) => {
+      const ca = Number(a.click_count || 1);
+      const cb = Number(b.click_count || 1);
+      if (cb !== ca) return cb - ca;
+      const ta = String(a.last_clicked || a.timestamp || "");
+      const tb = String(b.last_clicked || b.timestamp || "");
+      return tb.localeCompare(ta);
+    })
+    .slice(0, MAX_HISTORY_ITEMS);
+}
+
+function mergeHistoryLists(localItems, serverItems) {
+  const byKey = new Map();
+  const addEntry = (item) => {
+    if (!item || !item.pair_key || !item.origin || !item.destination) return;
+    const key = String(item.pair_key);
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, {
+        ...item,
+        click_count: Math.max(1, Number(item.click_count || 1)),
+        last_clicked: item.last_clicked || item.timestamp || "",
+      });
+      return;
+    }
+    const exTime = String(existing.last_clicked || existing.timestamp || "");
+    const inTime = String(item.last_clicked || item.timestamp || "");
+    const newer = inTime >= exTime ? item : existing;
+    byKey.set(key, {
+      ...existing,
+      ...newer,
+      click_count: Math.max(
+        Number(existing.click_count || 1),
+        Number(item.click_count || 1)
+      ),
+      last_clicked: inTime >= exTime ? inTime : exTime,
+      origin_value: newer.origin_value || existing.origin_value || null,
+      dest_value: newer.dest_value || existing.dest_value || null,
+      top_summary: newer.top_summary || existing.top_summary || null,
+    });
+  };
+  (Array.isArray(localItems) ? localItems : []).forEach(addEntry);
+  (Array.isArray(serverItems) ? serverItems : []).forEach(addEntry);
+  return rankTopHistoryItems(Array.from(byKey.values()));
+}
+
+function resolvePointCoordsForHistory(point, fallbackPoint) {
+  if (point && point.originOrDest === "stop" && point.stopId) {
+    const st = state.stopsById[point.stopId];
+    return {
+      lat: st ? Number(st.lat) : Number((fallbackPoint && fallbackPoint.lat) || DEFAULT_LOCATION.lat),
+      lon: st ? Number(st.lon) : Number((fallbackPoint && fallbackPoint.lon) || DEFAULT_LOCATION.lon),
+      label: st ? getStopNameHe(st) : `תחנה ${point.stopId}`,
+      stop_id: String(point.stopId),
+    };
+  }
+  return {
+    lat: Number((point && point.lat) ?? (fallbackPoint && fallbackPoint.lat) ?? DEFAULT_LOCATION.lat),
+    lon: Number((point && point.lon) ?? (fallbackPoint && fallbackPoint.lon) ?? DEFAULT_LOCATION.lon),
+    label: String((point && point.label) || (fallbackPoint && fallbackPoint.label) || "נקודה"),
+    stop_id: (point && point.stop_id) || null,
+  };
+}
+
+function recordRouteClick(clickedRoute, originObj, destObj, fullPayload) {
+  if (!clickedRoute || !originObj || !destObj) return;
+  const payloadOrigin = fullPayload && fullPayload.origin ? fullPayload.origin : null;
+  const payloadDest = fullPayload && fullPayload.destination ? fullPayload.destination : null;
+
+  const originMeta = resolvePointCoordsForHistory(originObj, payloadOrigin);
+  const destMeta = resolvePointCoordsForHistory(destObj, payloadDest);
+  const pairKey = buildRoutePairKey(originMeta, destMeta);
+  if (!pairKey) return;
+
+  const nowIso = new Date().toISOString();
+  const topSummary = {
+    is_walk_only: Boolean(clickedRoute.is_walk_only),
+    lines: Array.isArray(clickedRoute.lines) ? [...clickedRoute.lines] : [],
+    transfers: Number(clickedRoute.transfers || 0),
+    total_duration_min: Number(clickedRoute.total_duration_min || 0),
+    total_walk_distance_m: Number(clickedRoute.total_walk_distance_m || 0),
+    bottleneck_frequency_min: Number(clickedRoute.bottleneck_frequency_min || 0),
+  };
+
+  const currentLocal = readLocalHistoryMirror();
+  const currentList = state.routeHistory.length ? mergeHistoryLists(currentLocal, state.routeHistory) : currentLocal;
+  const existing = currentList.find((item) => item.pair_key === pairKey);
+  const nextClicks = (existing ? Number(existing.click_count || 1) : 0) + 1;
+
+  const updatedEntry = {
+    pair_key: pairKey,
+    timestamp: nowIso,
+    last_clicked: nowIso,
+    click_count: nextClicks,
+    sort_by: state.routeSort,
+    source: getApiModeParam(),
+    origin_value: els.originSelect.value || (existing && existing.origin_value) || null,
+    dest_value: els.destSelect.value || (existing && existing.dest_value) || null,
+    origin: originMeta,
+    destination: destMeta,
+    top_summary: topSummary,
+  };
+
+  const others = currentList.filter((item) => item.pair_key !== pairKey);
+  state.routeHistory = rankTopHistoryItems([updatedEntry, ...others]);
+  writeLocalHistoryMirror(state.routeHistory);
+
+  if (fullPayload && Array.isArray(fullPayload.routes) && fullPayload.routes.length) {
+    saveLocalRoutePayload(pairKey, fullPayload);
+  }
+  renderRouteHistory();
+
+  // Non-blocking sync to backend when online (never breaks offline clicks or wipes localStorage)
+  if (navigator.onLine) {
+    fetch("/api/history/click", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        origin: originMeta,
+        destination: destMeta,
+        sort_by: state.routeSort,
+        source: getApiModeParam(),
+        origin_value: updatedEntry.origin_value,
+        dest_value: updatedEntry.dest_value,
+        top_summary: topSummary,
+      }),
+    }).catch(() => {});
+  }
+}
+
 async function refreshRouteHistory() {
+  // Always load localStorage first so history NEVER resets to 0 on offline/server restart
+  const localItems = rankTopHistoryItems(readLocalHistoryMirror());
+  if (localItems.length || !state.routeHistory.length) {
+    state.routeHistory = mergeHistoryLists(localItems, state.routeHistory);
+    renderRouteHistory();
+  }
+
+  if (!navigator.onLine) {
+    return;
+  }
+
   try {
     const resp = await fetch("/api/history");
     if (resp.ok) {
       const data = await resp.json();
-      state.routeHistory = data.history || [];
-      writeLocalHistoryMirror(state.routeHistory);
-      renderRouteHistory();
-      return;
+      const serverItems = Array.isArray(data.history) ? data.history : [];
+      // Merge server items with local items; NEVER wipe localStorage if server is empty
+      if (serverItems.length > 0) {
+        state.routeHistory = mergeHistoryLists(state.routeHistory, serverItems);
+        writeLocalHistoryMirror(state.routeHistory);
+        renderRouteHistory();
+      }
     }
   } catch (err) {
-    // Fall back to localStorage mirror when offline
+    // Keep existing localStorage history intact on network failure
   }
-  state.routeHistory = readLocalHistoryMirror();
-  renderRouteHistory();
 }
 
 function renderRouteHistory() {
   els.historyCount.textContent = String(state.routeHistory.length);
   if (!state.routeHistory.length) {
-    els.historyList.innerHTML = `<div style="font-size:0.72rem;color:#64748b;padding:4px;">אין עדיין מסלולים שמורים בהיסטוריה.</div>`;
+    els.historyList.innerHTML = `<div style="font-size:0.72rem;color:#64748b;padding:4px;">לחץ על כרטיס מסלול כדי לשמור אותו בהיסטוריית המסלולים הנפוצים.</div>`;
     return;
   }
 
@@ -450,6 +621,8 @@ function renderRouteHistory() {
       const oLabel = localizePlaceName(entry.origin.label, entry.origin.stop_id);
       const dLabel = localizePlaceName(entry.destination.label, entry.destination.stop_id);
       const top = entry.top_summary;
+      const clicks = Math.max(1, Number(entry.click_count || 1));
+      const clickBadge = clicks > 1 ? `<span class="nowrap" style="font-size:0.68rem;color:#64748b;margin-right:4px;" title="מספר לחיצות">(${clicks}×)</span>` : "";
       const summary = top
         ? top.is_walk_only
           ? `הליכה (${top.total_duration_min}\u00A0דק')`
@@ -457,7 +630,7 @@ function renderRouteHistory() {
         : "";
       return `
         <button type="button" class="history-item-btn" data-hist-idx="${idx}">
-          <span>${escapeHtml(oLabel)} &larr; ${escapeHtml(dLabel)}</span>
+          <span>${escapeHtml(oLabel)} &larr; ${escapeHtml(dLabel)}${clickBadge}</span>
           <span class="nowrap" style="font-weight:700;color:#0f766e;">${summary}</span>
         </button>
       `;
@@ -521,6 +694,15 @@ function renderRouteHistory() {
           b.classList.toggle("active", b.getAttribute("data-sort") === state.routeSort);
         });
       }
+
+      // Increment click_count when re-opening a saved history route
+      const savedPayload = getLocalRoutePayload(entry.pair_key);
+      recordRouteClick(
+        entry.top_summary || { lines: [], transfers: 0, total_duration_min: 0, total_walk_distance_m: 0, bottleneck_frequency_min: 0 },
+        entry.origin,
+        entry.destination,
+        savedPayload
+      );
 
       renderUserMarker();
       loadRoutes(false, entry);
@@ -1490,8 +1672,19 @@ function describeLegHebrew(leg, waitIndex) {
   return `נסיעה בקו ${lineSpan} מתחנת ${escapeHtml(fromHe)} עד תחנת ${escapeHtml(toHe)} (${leg.stop_count} תחנות, כל ${leg.frequency_min} דק')`;
 }
 
-function applyRenderedRoutesPayload(data, elapsedMs, saveToHistory, pairKey) {
+function applyRenderedRoutesPayload(
+  data,
+  elapsedMs,
+  pairKey,
+  originObj,
+  destObj,
+  isOfflineFallback = false
+) {
   state.lastRoutes = data.routes || [];
+  state.lastRoutesPayload = data;
+  state.lastRoutesOrigin = originObj;
+  state.lastRoutesDest = destObj;
+
   console.info("[C Engine | Route Planner]", {
     c_function: data.c_function,
     sort_by: data.sort_by,
@@ -1504,13 +1697,10 @@ function applyRenderedRoutesPayload(data, elapsedMs, saveToHistory, pairKey) {
     data.c_function || "bus_quick_sort",
     `דורגו ${data.total_candidates_ranked || state.lastRoutes.length} מסלולים לפי ${data.sort_by || state.routeSort} (מוצגים ${state.lastRoutes.length})`
   );
-  updateSourceStatusPill(data.data_status);
+  updateConnectionStatusBadge(data.data_status, isOfflineFallback);
 
-  if (pairKey && state.lastRoutes.length) {
+  if (pairKey && state.lastRoutes.length && !isOfflineFallback) {
     saveLocalRoutePayload(pairKey, data);
-  }
-  if (saveToHistory) {
-    refreshRouteHistory();
   }
 
   if (!state.lastRoutes.length) {
@@ -1524,15 +1714,17 @@ function applyRenderedRoutesPayload(data, elapsedMs, saveToHistory, pairKey) {
   drawSelectedRoute(state.lastRoutes[0]);
 }
 
-async function loadRoutes(saveToHistory = true, historyEntry = null) {
+async function loadRoutes(_unusedAutoSave = false, historyEntry = null) {
   const origin = resolvePointSelection(els.originSelect.value, state.customOrigin, "מוצא");
   const dest = resolvePointSelection(els.destSelect.value, state.customDest, "יעד");
   const pairKey = (historyEntry && historyEntry.pair_key) || buildRoutePairKey(origin, dest);
 
   const t0 = performance.now();
+  // Never auto-save to route history on searches, filter changes, or swaps;
+  // history increments strictly when the user clicks a route card.
   const params = new URLSearchParams({
     sort: state.routeSort,
-    save_history: saveToHistory ? "1" : "0",
+    save_history: "0",
   });
   appendStage2QueryParams(params);
   if (origin.originOrDest === "stop") {
@@ -1562,18 +1754,18 @@ async function loadRoutes(saveToHistory = true, historyEntry = null) {
   }
 
   if (fetchFailed || !resp || !resp.ok) {
-    // Offline / network failure fallback: restore saved full C-sorted route payload or history summary
     const localSaved =
       getLocalRoutePayload(pairKey) ||
       (historyEntry && getLocalRoutePayload(buildRoutePairKey(historyEntry.origin, historyEntry.destination)));
     const fallbackData = localSaved || buildOfflineFallbackPayloadFromHistory(historyEntry);
     if (fallbackData && fallbackData.routes && fallbackData.routes.length) {
       const elapsedMs = Number((performance.now() - t0).toFixed(1));
-      applyRenderedRoutesPayload(fallbackData, elapsedMs, false, null);
+      applyRenderedRoutesPayload(fallbackData, elapsedMs, null, origin, dest, true);
       showToast("מציג מסלול שמור מהיסטוריה (מצב לא מקוון)", 3500);
       return;
     }
 
+    updateConnectionStatusBadge(null, true);
     els.routeResults.innerHTML = `<div class="empty-state">${
       fetchFailed
         ? "אין חיבור לאינטרנט ואין מסלול שמור עבור נקודות אלו."
@@ -1583,7 +1775,7 @@ async function loadRoutes(saveToHistory = true, historyEntry = null) {
   }
 
   const elapsedMs = Number((performance.now() - t0).toFixed(1));
-  applyRenderedRoutesPayload(data, elapsedMs, saveToHistory, pairKey);
+  applyRenderedRoutesPayload(data, elapsedMs, pairKey, origin, dest, !navigator.onLine);
 }
 
 function renderRouteCards() {
@@ -1690,6 +1882,12 @@ function renderRouteCards() {
         state.selectedRouteId = rid;
         renderRouteCards();
         drawSelectedRoute(found);
+        recordRouteClick(
+          found,
+          state.lastRoutesOrigin || resolvePointSelection(els.originSelect.value, state.customOrigin, "מוצא"),
+          state.lastRoutesDest || resolvePointSelection(els.destSelect.value, state.customDest, "יעד"),
+          state.lastRoutesPayload
+        );
       }
     });
   });
@@ -2030,12 +2228,13 @@ els.btnToggleHistory.addEventListener("click", () => {
 
 window.addEventListener("offline", () => {
   setAppDemoMode("offline", false);
-  updateSourceStatusPill({ source: "c_cache_historical", reason: "browser_offline" });
+  updateConnectionStatusBadge({ source: "c_cache_historical", reason: "browser_offline" }, true);
   showToast("אין חיבור לאינטרנט — עובד על נתוני מטמון שמורים", 5000);
   reloadActiveTab();
 });
 
 window.addEventListener("online", () => {
+  updateConnectionStatusBadge();
   if (state.appMode === "offline" && !state.gpsDisrupted) {
     showToast("החיבור לאינטרנט חזר — ניתן לחזור למצב 'זמן אמת' בסרגל העליון.", 3500);
   }
@@ -2157,6 +2356,18 @@ if ("serviceWorker" in navigator) {
 
 /* אתחול ראשוני */
 (async function init() {
+  // Immediately hydrate local history & connection badge before any network call
+  state.routeHistory = rankTopHistoryItems(readLocalHistoryMirror());
+  renderRouteHistory();
+
+  if (!navigator.onLine) {
+    setAppDemoMode("offline", false);
+    updateConnectionStatusBadge({ source: "c_cache_historical", reason: "browser_offline" }, true);
+    showToast("אין חיבור לאינטרנט — עובד על נתוני מטמון שמורים", 5000);
+  } else {
+    updateConnectionStatusBadge();
+  }
+
   try {
     const metaResp = await fetch("/api/historical/meta");
     if (metaResp.ok) {
@@ -2171,12 +2382,6 @@ if ("serviceWorker" in navigator) {
   } catch (err) {
     state.histDay = "sun";
     state.histPeriod = "morning";
-  }
-
-  if (!navigator.onLine) {
-    setAppDemoMode("offline", false);
-    updateSourceStatusPill({ source: "c_cache_historical", reason: "browser_offline" });
-    showToast("אין חיבור לאינטרנט — עובד על נתוני מטמון שמורים", 5000);
   }
 
   await fetchStops();

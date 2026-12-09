@@ -130,6 +130,30 @@ def api_history():
     return jsonify({"history": history_store.list_history()})
 
 
+@app.route("/api/history/click", methods=["POST"])
+def api_history_click():
+    payload = request.get_json(silent=True) or {}
+    origin = payload.get("origin")
+    destination = payload.get("destination")
+    if not isinstance(origin, dict) or not isinstance(destination, dict):
+        return jsonify({"error": "origin and destination objects are required"}), 400
+    try:
+        entry = history_store.record_route(
+            origin=origin,
+            destination=destination,
+            sort_by=payload.get("sort_by", "duration"),
+            top_route=payload.get("top_summary") or payload.get("top_route"),
+            source=payload.get("source", "live"),
+            origin_stop_id=origin.get("stop_id"),
+            dest_stop_id=destination.get("stop_id"),
+            origin_value=payload.get("origin_value"),
+            dest_value=payload.get("dest_value"),
+        )
+    except (TypeError, ValueError, KeyError) as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"entry": entry, "history": history_store.list_history()}), 200
+
+
 @app.route("/api/stops")
 def api_stops():
     try:

@@ -61,9 +61,21 @@ class RouteHistoryStore:
             except OSError:
                 pass
 
+    def _sort_and_cap(self, items):
+        """Sort history by click_count DESC, then last_clicked/timestamp DESC, capped at Top N."""
+        ranked = sorted(
+            items,
+            key=lambda item: (
+                int(item.get("click_count", 1) or 1),
+                str(item.get("last_clicked") or item.get("timestamp") or ""),
+            ),
+            reverse=True,
+        )
+        return ranked[: self._max_items]
+
     def list_history(self):
         with self._lock:
-            return list(self._read_items_unlocked())
+            return self._sort_and_cap(self._read_items_unlocked())
 
     def record_route(
         self,
@@ -74,10 +86,13 @@ class RouteHistoryStore:
         source="offline_gtfs",
         origin_stop_id=None,
         dest_stop_id=None,
+        origin_value=None,
+        dest_value=None,
     ):
         """
-        Save a route search, deduplicating by (origin, destination) and keeping
-        the most recent `MAX_HISTORY_ITEMS` entries.
+        Save or increment a route entry by `(origin, destination)`, incrementing
+        `click_count`, updating `last_clicked`, and keeping the Top `MAX_HISTORY_ITEMS`
+        most-clicked routes.
         """
         o_key = (
             f"stop:{origin_stop_id}"
@@ -90,29 +105,11 @@ class RouteHistoryStore:
             else f"{round(float(destination['lat']), 4)},{round(float(destination['lon']), 4)}"
         )
         pair_key = f"{o_key}->{d_key}"
+        now_iso = datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
-        entry = {
-            "pair_key": pair_key,
-            "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "sort_by": str(sort_by),
-            "source": str(source),
-            "origin": {
-                "lat": float(origin["lat"]),
-                "lon": float(origin["lon"]),
-                "label": str(origin.get("label", "מוצא")),
-                "stop_id": str(origin_stop_id) if origin_stop_id else None,
-            },
-            "destination": {
-                "lat": float(destination["lat"]),
-                "lon": float(destination["lon"]),
-                "label": str(destination.get("label", "יעד")),
-                "stop_id": str(dest_stop_id) if dest_stop_id else None,
-            },
-            "top_summary": None,
-        }
-
+        summary_payload = None
         if top_route:
-            entry["top_summary"] = {
+            summary_payload = {
                 "is_walk_only": bool(top_route.get("is_walk_only", False)),
                 "lines": list(top_route.get("lines", [])),
                 "transfers": int(top_route.get("transfers", 0)),
@@ -123,8 +120,36 @@ class RouteHistoryStore:
 
         with self._lock:
             items = self._read_items_unlocked()
-            filtered = [item for item in items if item.get("pair_key") != pair_key]
-            updated = [entry] + filtered[: self._max_items - 1]
+            existing = next((item for item in items if item.get("pair_key") == pair_key), None)
+            prev_clicks = int(existing.get("click_count", 1) or 1) if existing else 0
+            new_clicks = prev_clicks + 1
+
+            entry = {
+                "pair_key": pair_key,
+                "timestamp": now_iso,
+                "last_clicked": now_iso,
+                "click_count": new_clicks,
+                "sort_by": str(sort_by),
+                "source": str(source),
+                "origin_value": origin_value or (existing.get("origin_value") if existing else None),
+                "dest_value": dest_value or (existing.get("dest_value") if existing else None),
+                "origin": {
+                    "lat": float(origin["lat"]),
+                    "lon": float(origin["lon"]),
+                    "label": str(origin.get("label", "מוצא")),
+                    "stop_id": str(origin_stop_id) if origin_stop_id else None,
+                },
+                "destination": {
+                    "lat": float(destination["lat"]),
+                    "lon": float(destination["lon"]),
+                    "label": str(destination.get("label", "יעד")),
+                    "stop_id": str(dest_stop_id) if dest_stop_id else None,
+                },
+                "top_summary": summary_payload or (existing.get("top_summary") if existing else None),
+            }
+
+            others = [item for item in items if item.get("pair_key") != pair_key]
+            updated = self._sort_and_cap([entry] + others)
             self._write_items_unlocked(updated)
             return entry
 
