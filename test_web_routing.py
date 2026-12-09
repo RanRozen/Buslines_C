@@ -38,8 +38,10 @@ except ImportError:
 from route_engine import (
     DEFAULT_NEARBY_STOPS_COUNT,
     MAX_DISPLAY_ROUTES,
+    MAX_NEARBY_RADIUS_STOPS,
     MAX_TRANSFER_WALK_M,
     MAX_WALK_ONLY_METERS,
+    NEARBY_LINES_RADIUS_M,
     NEARBY_STOP_COLORS,
     aggregate_route_metrics,
     format_duration_breakdown,
@@ -271,8 +273,16 @@ def test_flask_api_endpoints():
     assert "מיקום ידני במפה" in html_text
     assert "חפש תחנה לפי שם או מספר..." in html_text
     assert "+ הוסף עצירה בדרך" not in html_text
+    assert 'id="btn-find-routes"' not in html_text
+    assert 'rel="manifest"' in html_text
     assert 'id="route-c-badge"' not in html_text
     assert 'id="stop-c-badge"' not in html_text
+
+    # PWA Service Worker served from root scope
+    sw_resp = client.get("/sw.js")
+    assert sw_resp.status_code == 200
+    assert sw_resp.headers.get("Service-Worker-Allowed") == "/"
+    assert "no-cache" in (sw_resp.headers.get("Cache-Control") or "")
 
     # Stops proximity (C-sorted ascending by distance to user)
     stop_1699 = PROVIDER.get_stop("1699")
@@ -284,7 +294,7 @@ def test_flask_api_endpoints():
     stop_walks = [s["user_walk_distance_m"] for s in stops_json["stops"]]
     assert stop_walks == sorted(stop_walks)
 
-    # Tab 2 (קווים): /api/nearby/lines across all 4 C sort modes
+    # Tab 2 (קווים): /api/nearby/lines across all 4 C sort modes (500 m radius, up to 25 stops)
     last_nearby_data = None
     for sort_key, expected_fn in (
         ("duration", "bus_quick_sort"),
@@ -299,8 +309,9 @@ def test_flask_api_endpoints():
         n_data = n_resp.get_json()
         last_nearby_data = n_data
         assert n_data["c_function"] == expected_fn
-        assert n_data["stops_count"] == DEFAULT_NEARBY_STOPS_COUNT
-        assert len(n_data["groups"]) == DEFAULT_NEARBY_STOPS_COUNT
+        assert n_data["radius_m"] == NEARBY_LINES_RADIUS_M
+        assert 1 <= n_data["stops_count"] <= MAX_NEARBY_RADIUS_STOPS
+        assert len(n_data["groups"]) == n_data["stops_count"]
 
     assert client.get("/api/nearby/lines?sort=invalid").status_code == 400
     assert client.get("/api/nearby/lines?count=0").status_code == 400

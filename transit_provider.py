@@ -1255,9 +1255,9 @@ class JerusalemSqliteProvider(TransitProvider):
                     SELECT stop_code, name_he, lat, lon, is_light_rail
                     FROM stops
                     ORDER BY ((lat - ?) * (lat - ?) + (lon - ?) * (lon - ?)) ASC
-                    LIMIT 20
+                    LIMIT ?
                     """,
-                    (lat_f, lat_f, lon_f, lon_f),
+                    (lat_f, lat_f, lon_f, lon_f, max(20, int(max_stops))),
                 ).fetchall()
 
         if not rows:

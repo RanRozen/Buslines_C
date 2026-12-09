@@ -15,12 +15,14 @@ import json
 import os
 from pathlib import Path
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, render_template, request, send_from_directory
 
 from history_store import RouteHistoryStore
 from route_engine import (
     DEFAULT_NEARBY_STOPS_COUNT,
+    MAX_NEARBY_RADIUS_STOPS,
     MAX_VIEWPORT_STOPS,
+    NEARBY_LINES_RADIUS_M,
     get_nearby_stops_grouped_lines,
     get_sorted_stop_lines,
     get_stops_with_proximity,
@@ -93,6 +95,14 @@ def health():
     return jsonify({"status": "ok"}), 200
 
 
+@app.route("/sw.js")
+def service_worker():
+    response = send_from_directory(STATIC_DIR, "sw.js", mimetype="application/javascript")
+    response.headers["Service-Worker-Allowed"] = "/"
+    response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
+
+
 @app.route("/api/historical/meta")
 def api_historical_meta():
     meta = provider.get_historical_metadata()
@@ -159,14 +169,22 @@ def api_nearby_lines():
     hist_day = request.args.get("hist_day")
     hist_period = request.args.get("hist_period")
     raw_count = request.args.get("count")
+    raw_radius = request.args.get("radius")
     raw_stop_ids = request.args.get("stop_ids")
     try:
         if view not in ("grouped", "flat"):
             raise ValueError("view must be either 'grouped' or 'flat'")
         user_lat = _parse_optional_float(request.args.get("lat"), "lat")
         user_lon = _parse_optional_float(request.args.get("lon"), "lon")
+        radius_m = (
+            NEARBY_LINES_RADIUS_M
+            if (raw_radius is None or raw_radius == "")
+            else int(raw_radius)
+        )
+        if radius_m <= 0 or radius_m > 5000:
+            raise ValueError("radius must be between 1 and 5000")
         if raw_count is None or raw_count == "":
-            count = DEFAULT_NEARBY_STOPS_COUNT
+            count = MAX_NEARBY_RADIUS_STOPS
         else:
             count = int(raw_count)
         if raw_stop_ids is None:
@@ -183,6 +201,7 @@ def api_nearby_lines():
             mode=mode,
             hist_day=hist_day,
             hist_period=hist_period,
+            radius_m=radius_m,
         )
         result["view"] = view
     except ValueError as exc:

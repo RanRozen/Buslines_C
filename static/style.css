@@ -583,11 +583,29 @@ select:focus {
   border-color: var(--primary);
 }
 
-/* Tab 2: Color-Coded Stop Filter Chips */
+/* Tab 2: Color-Coded Stop Filter Chips (500 m radius, compact scrollable) */
+.nearby-radius-meta {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
 .stop-chips-row {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+  max-height: 76px;
+  overflow-y: auto;
+  padding: 2px 0;
+}
+
+.chip-dist {
+  font-size: 0.67rem;
+  color: var(--muted);
+  font-weight: 600;
 }
 
 .stop-chip {

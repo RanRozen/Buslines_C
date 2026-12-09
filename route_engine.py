@@ -53,6 +53,8 @@ BACKTRACK_DEST_MARGIN_M = 50
 UTURN_COS_THRESHOLD = -0.5
 LR_REVERSAL_MARGIN_M = 100
 DEFAULT_NEARBY_STOPS_COUNT = 5
+NEARBY_LINES_RADIUS_M = 500
+MAX_NEARBY_RADIUS_STOPS = 25
 NEARBY_STOP_COLORS = (
     "#1D4ED8",  # Royal Blue
     "#DC2626",  # Crimson Red
@@ -238,10 +240,12 @@ def get_nearby_stops_grouped_lines(
     mode="live",
     hist_day=None,
     hist_period=None,
+    radius_m=None,
 ):
     """
-    Tab 2 (קווים): Select the `count` (default 5) nearest stops using C
-    `bus_quick_sort` (DISTANCE), assign 5 high-contrast colors, and return:
+    Tab 2 (קווים): Select nearby stops using C `bus_quick_sort` (DISTANCE) —
+    either up to `count` nearest stops or all stops within `radius_m` (e.g., 500 m,
+    capped at `count`) — assign high-contrast colors, and return:
     - `groups`: each stop's bus lines sorted exclusively in C.
     - `flat_lines`: unified flat list across active stops sorted globally in C.
     """
@@ -250,6 +254,9 @@ def get_nearby_stops_grouped_lines(
         raise ValueError("sort_by must be one of: duration, distance, frequency, name")
     if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
         raise ValueError("count must be a positive integer")
+    if radius_m is not None:
+        if isinstance(radius_m, bool) or not isinstance(radius_m, (int, float)) or radius_m <= 0:
+            raise ValueError("radius_m must be a positive number")
 
     active_stop_filter = (
         {str(sid).strip() for sid in stop_ids if str(sid).strip()}
@@ -267,14 +274,20 @@ def get_nearby_stops_grouped_lines(
         ref_lat, ref_lon = float(campus["lat"]), float(campus["lon"])
         walk_ref = "campus_center"
 
+    effective_walk_m = int(radius_m) if radius_m is not None else 2000
+
     if hasattr(provider, "get_nearby_stops_bbox"):
         top_stops = provider.get_nearby_stops_bbox(
-            ref_lat, ref_lon, max_walk_m=2000, max_stops=count, include_nearest_lr=True
+            ref_lat, ref_lon, max_walk_m=effective_walk_m, max_stops=count, include_nearest_lr=True
         )
     else:
         stops = provider.get_stops()
         ranked_stops = _rank_stops_by_distance_in_c(stops, ref_lat, ref_lon)
-        top_stops = ranked_stops[:count]
+        if radius_m is not None:
+            within_radius = [(s, d) for s, d in ranked_stops if d <= effective_walk_m]
+            top_stops = (within_radius or ranked_stops[:DEFAULT_NEARBY_STOPS_COUNT])[:count]
+        else:
+            top_stops = ranked_stops[:count]
 
     # Parallel prefetch when in live mode so 5 stops never serialize timeouts
     if str(mode).strip().lower() == "live" and hasattr(provider, "prefetch_stops_live"):
@@ -331,6 +344,7 @@ def get_nearby_stops_grouped_lines(
         "c_function": c_function,
         "walk_reference": walk_ref,
         "reference_coords": {"lat": ref_lat, "lon": ref_lon},
+        "radius_m": int(radius_m) if radius_m is not None else None,
         "stops_count": len(groups),
         "data_status": data_status,
         "groups": groups,

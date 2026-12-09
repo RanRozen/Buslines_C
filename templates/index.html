@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f766e" />
+  <link rel="manifest" href="{{ url_for('static', filename='manifest.json', v=static_version) }}" />
   <title>נתב תחבורה ציבורית גבעת רם — מנוע מיון ב-C</title>
   <link
     rel="stylesheet"
@@ -177,9 +179,6 @@
               </button>
               <button class="sort-btn" data-sort="frequency" type="button">תדירות</button>
             </div>
-            <button id="btn-find-routes" class="btn btn-primary btn-search" type="button">
-              חפש מסלולים
-            </button>
           </div>
 
           <div id="route-history-wrap" class="history-strip collapsed">
@@ -196,16 +195,17 @@
         <div id="route-results" class="results-list"></div>
       </section>
 
-      <!-- לשונית 2: קווים (5 תחנות קרובות מקודדות צבע) -->
+      <!-- לשונית 2: קווים (תחנות קרובות ברדיוס 500 מ') -->
       <section id="panel-nearby" class="mode-panel hidden">
         <div class="compact-form">
-          <div class="sort-bar" id="nearby-sort-bar" aria-label="מיון קווים ב-5 התחנות הקרובות">
+          <div class="sort-bar" id="nearby-sort-bar" aria-label="מיון קווים בתחנות הקרובות ברדיוס 500 מ'">
             <button class="sort-btn active" data-sort="duration" type="button">זמן נסיעה</button>
             <button class="sort-btn" data-sort="distance" type="button">מרחק</button>
             <button class="sort-btn" data-sort="frequency" type="button">תדירות</button>
             <button class="sort-btn" data-sort="name" type="button">שם קו</button>
           </div>
 
+          <div id="nearby-radius-meta" class="nearby-radius-meta hidden"></div>
           <div id="nearby-stop-chips" class="stop-chips-row" aria-label="סינון תחנות קרובות"></div>
         </div>
 
