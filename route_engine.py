@@ -14,7 +14,17 @@ from bus_binding import (
     bubble_sort,
     quick_sort,
 )
-from transit_provider import estimate_walk_minutes, haversine_meters
+from transit_provider import (
+    DAY_LABELS_HE,
+    DEFAULT_LAT,
+    DEFAULT_LOCATION_LABEL_HE,
+    DEFAULT_LON,
+    PERIOD_IN_HE,
+    PERIOD_LABELS_HE,
+    estimate_walk_minutes,
+    haversine_meters,
+    normalize_historical_slot,
+)
 
 NUMERIC_SORT_MAP = {
     "distance": DISTANCE,
@@ -86,6 +96,11 @@ def get_stops_with_proximity(provider, user_lat=None, user_lon=None):
 
     return {
         "campus_center": campus,
+        "default_location": {
+            "lat": DEFAULT_LAT,
+            "lon": DEFAULT_LON,
+            "label": DEFAULT_LOCATION_LABEL_HE,
+        },
         "nearest_stop_id": nearest_stop_id,
         "stops": enriched,
     }
@@ -167,6 +182,9 @@ def get_nearby_stops_grouped_lines(
     user_lon=None,
     count=DEFAULT_NEARBY_STOPS_COUNT,
     stop_ids=None,
+    mode="live",
+    hist_day=None,
+    hist_period=None,
 ):
     """
     Tab 2 (קווים): Select the `count` (default 5) nearest stops using C
@@ -200,9 +218,14 @@ def get_nearby_stops_grouped_lines(
     ranked_stops = _rank_stops_by_distance_in_c(stops, ref_lat, ref_lon)
     top_stops = ranked_stops[:count]
 
+    # Parallel prefetch when in live mode so 5 stops never serialize timeouts
+    if str(mode).strip().lower() == "live" and hasattr(provider, "prefetch_stops_live"):
+        provider.prefetch_stops_live([s["stop_id"] for s, _ in top_stops])
+
     c_function = "bus_bubble_sort" if sort_key == "name" else "bus_quick_sort"
     groups = []
     flat_candidates = []
+    data_status = None
 
     for idx, (stop, _) in enumerate(top_stops):
         stop_result = get_sorted_stop_lines(
@@ -211,7 +234,15 @@ def get_nearby_stops_grouped_lines(
             sort_by=sort_key,
             user_lat=user_lat,
             user_lon=user_lon,
+            mode=mode,
+            hist_day=hist_day,
+            hist_period=hist_period,
         )
+        if data_status is None:
+            data_status = stop_result.get("data_status")
+        elif stop_result.get("data_status", {}).get("source") == "live":
+            data_status = stop_result.get("data_status")
+
         color = NEARBY_STOP_COLORS[idx % len(NEARBY_STOP_COLORS)]
         stop_header = stop_result["stop"]
         groups.append(
@@ -243,12 +274,22 @@ def get_nearby_stops_grouped_lines(
         "walk_reference": walk_ref,
         "reference_coords": {"lat": ref_lat, "lon": ref_lon},
         "stops_count": len(groups),
+        "data_status": data_status,
         "groups": groups,
         "flat_lines": flat_lines,
     }
 
 
-def get_sorted_stop_lines(provider, stop_id, sort_by="duration", user_lat=None, user_lon=None):
+def get_sorted_stop_lines(
+    provider,
+    stop_id,
+    sort_by="duration",
+    user_lat=None,
+    user_lon=None,
+    mode="live",
+    hist_day=None,
+    hist_period=None,
+):
     """
     Mode A (Stop View): Return all lines serving `stop_id`, sorted in C.
 
@@ -266,7 +307,23 @@ def get_sorted_stop_lines(provider, stop_id, sort_by="duration", user_lat=None, 
     if stop is None:
         raise KeyError(f"Unknown stop_id: {stop_id}")
 
-    c_tuples = provider.get_stop_lines_for_c(stop_id)
+    extra_meta_by_line = {}
+    data_status = {
+        "source": "offline_gtfs",
+        "reason": "local_provider",
+        "last_updated": None,
+        "historical_slot": None,
+    }
+
+    if hasattr(provider, "get_stop_lines_with_status"):
+        c_tuples, extra_meta_by_line, data_status = provider.get_stop_lines_with_status(
+            stop_id,
+            mode=mode,
+            hist_day=hist_day,
+            hist_period=hist_period,
+        )
+    else:
+        c_tuples = provider.get_stop_lines_for_c(stop_id)
 
     if sort_key == "name":
         sorted_tuples = bubble_sort(c_tuples)
@@ -292,23 +349,25 @@ def get_sorted_stop_lines(provider, stop_id, sort_by="duration", user_lat=None, 
     lines = []
     for name, distance, duration, frequency in sorted_tuples:
         bus_meta = provider.get_bus_metadata(name)
-        lines.append(
-            {
-                "name": name,
-                "distance": distance,
-                "duration": duration,
-                "frequency": frequency,
-                "operator": bus_meta.get("operator", ""),
-                "origin": bus_meta.get("origin", ""),
-                "destination": bus_meta.get("destination", ""),
-                "via": bus_meta.get("via", []),
-            }
-        )
+        extra = extra_meta_by_line.get(name, {})
+        line_dict = {
+            "name": name,
+            "distance": distance,
+            "duration": duration,
+            "frequency": frequency,
+            "operator": bus_meta.get("operator", ""),
+            "origin": bus_meta.get("origin", ""),
+            "destination": bus_meta.get("destination", ""),
+            "via": bus_meta.get("via", []),
+        }
+        line_dict.update(extra)
+        lines.append(line_dict)
 
     return {
         "mode": "stop_view",
         "sort_by": sort_key,
         "c_function": c_function,
+        "data_status": data_status,
         "stop": stop_header,
         "lines": lines,
     }
@@ -780,6 +839,60 @@ def generate_candidate_routes(
     return candidates
 
 
+def _apply_historical_adjustments_to_candidates(
+    provider, candidates, day_key, period_key
+):
+    """
+    Apply historical arrival delay & congestion duration adjustments from
+    `historical_transit_stats.json` to Route Planner legs so switching Offline
+    day/period immediately updates C-sorted route durations and rankings.
+    """
+    if not hasattr(provider, "get_historical_stop_entry"):
+        return
+
+    day_he = DAY_LABELS_HE[day_key]
+    period_in_he = PERIOD_IN_HE[period_key]
+
+    for route in candidates:
+        if route.get("is_walk_only"):
+            continue
+        positions_used = []
+        total_delay_added = 0
+        for leg in route["legs"]:
+            if leg["type"] == "wait" and leg.get("from_stop_id") and leg.get("line"):
+                rec = provider.get_historical_stop_entry(
+                    leg["from_stop_id"], leg["line"], day_key, period_key
+                )
+                if rec:
+                    delay = int(rec["avg_arrival_delay_min"])
+                    leg["duration_min"] = int(leg["duration_min"]) + delay
+                    leg["avg_arrival_delay_min"] = delay
+                    leg["position_he"] = rec["position_he"]
+                    total_delay_added += delay
+                    positions_used.append(rec["position_he"])
+            elif leg["type"] == "bus" and leg.get("from_stop_id") and leg.get("line"):
+                rec = provider.get_historical_stop_entry(
+                    leg["from_stop_id"], leg["line"], day_key, period_key
+                )
+                if rec:
+                    extra_ride = max(0, int(rec["avg_duration_min"]) - int(rec["base_duration_min"]))
+                    # Scale corridor congestion proportionally to segment hops (at least +1 if extra > 0)
+                    scaled_extra = (
+                        max(1, int(round(extra_ride * min(1.0, leg.get("stop_count", 1) / 4.0))))
+                        if extra_ride > 0
+                        else 0
+                    )
+                    leg["duration_min"] = int(leg["duration_min"]) + scaled_extra
+                    leg["position_he"] = rec["position_he"]
+                    leg["sample_count"] = int(rec["sample_count"])
+
+        if positions_used:
+            delay_txt = f"+{total_delay_added} דק'" if total_delay_added > 0 else "בזמן"
+            route["historical_badge_he"] = (
+                f"היסטוריה: {day_he} {period_in_he} • {positions_used[0]} • עיכוב הגעה {delay_txt}"
+            )
+
+
 def plan_routes(
     provider,
     origin_lat,
@@ -791,6 +904,9 @@ def plan_routes(
     dest_label="Destination",
     waypoints=None,
     limit=MAX_DISPLAY_ROUTES,
+    mode="live",
+    hist_day=None,
+    hist_period=None,
 ):
     """
     Mode B (Route Planner): Generate direct, 1-transfer, and (when < 1.5 km)
@@ -801,6 +917,18 @@ def plan_routes(
     `waypoints` is accepted as a future-ready scaffold (defaults to []).
     """
     normalized_waypoints = list(waypoints) if waypoints else []
+    norm_mode = str(mode or "live").strip().lower()
+    if norm_mode not in ("live", "offline"):
+        raise ValueError("mode must be either 'live' or 'offline'")
+
+    day_key, period_key = normalize_historical_slot(hist_day, hist_period)
+    slot_info = {
+        "day": day_key,
+        "period": period_key,
+        "day_he": DAY_LABELS_HE[day_key],
+        "period_he": PERIOD_LABELS_HE[period_key],
+        "period_in_he": PERIOD_IN_HE[period_key],
+    }
 
     candidates = generate_candidate_routes(
         provider=provider,
@@ -811,6 +939,42 @@ def plan_routes(
         origin_label=origin_label,
         dest_label=dest_label,
     )
+
+    data_status = {
+        "source": "offline_gtfs",
+        "reason": "local_provider",
+        "last_updated": None,
+        "historical_slot": slot_info,
+    }
+    if hasattr(provider, "hydrate_c_cache_from_historical"):
+        if norm_mode == "offline":
+            provider.hydrate_c_cache_from_historical(day_key, period_key)
+            _apply_historical_adjustments_to_candidates(
+                provider, candidates, day_key, period_key
+            )
+            data_status = {
+                "source": "c_cache_historical",
+                "reason": "offline_mode",
+                "last_updated": getattr(provider, "_last_cache_updated", None),
+                "historical_slot": slot_info,
+            }
+        else:
+            # Check primary boarding stop live status without blocking UI
+            stops = provider.get_stops()
+            nearest = _rank_stops_by_distance_in_c(stops, origin_lat, origin_lon)
+            if nearest:
+                _, _, probe_status = provider.get_stop_lines_with_status(
+                    nearest[0][0]["stop_id"],
+                    mode="live",
+                    hist_day=day_key,
+                    hist_period=period_key,
+                )
+                data_status = probe_status
+                if probe_status["source"] != "live":
+                    _apply_historical_adjustments_to_candidates(
+                        provider, candidates, day_key, period_key
+                    )
+
     ranked = rank_candidate_routes_in_c(candidates, sort_by=sort_by)
     selected_routes = _select_top_routes(ranked, limit=limit)
 
@@ -819,6 +983,7 @@ def plan_routes(
         "mode": "route_planner",
         "sort_by": str(sort_by).strip().lower(),
         "c_function": "bus_quick_sort",
+        "data_status": data_status,
         "total_candidates_ranked": len(ranked),
         "total_candidates_sorted_in_c": len(ranked),
         "max_display_routes": limit,

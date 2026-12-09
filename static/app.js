@@ -1,10 +1,33 @@
-/* ממשק תחבורה ציבורית גבעת רם בסגנון מוביט — 3 לשוניות (מסלול | קווים | תחנה) + מנוע מיון ב-C */
+/* ממשק תחבורה ציבורית גבעת רם בסגנון מוביט — שלב 2 (זמן אמת, מטמון C היסטורי, היסטוריית מסלולים, שיבוש GPS) */
 
 const CAMPUS_CENTER = {
   lat: 31.7744,
   lon: 35.1978,
   label: "מרכז קמפוס ספרא (גבעת רם)",
 };
+
+// Default location & safe GPS-disruption fallback (Central Station Light Rail)
+const DEFAULT_LOCATION = {
+  lat: 31.788481,
+  lon: 35.202605,
+  label: "תחנת רכבת קלה - תחנה מרכזית",
+};
+
+// Simple Jerusalem bounding-box constants for modular GPS disruption detection
+const JERUSALEM_BOUNDS = {
+  minLat: 31.68,
+  maxLat: 31.86,
+  minLon: 35.10,
+  maxLon: 35.30,
+};
+
+const SPOOFED_DEMO_GPS = {
+  lat: 33.8938,
+  lon: 35.5018,
+  label: "ביירות (סימולציית שיבוש GPS)",
+};
+
+const LOCAL_HISTORY_STORAGE_KEY = "givat_ram_route_history_v1";
 
 const OPERATOR_HE = {
   Egged: "אגד",
@@ -15,11 +38,16 @@ const OPERATOR_HE = {
 
 const state = {
   mode: "route", // "route" | "nearby" | "stop"
+  appMode: "live", // "live" | "offline" | "gps_disruption"
+  histDay: null,
+  histPeriod: null,
+  routeHistory: [],
+
   stops: [],     // Already ordered by proximity in C via /api/stops
   stopsById: {},
   stopsByNameEn: {},
   nearestStopId: null,
-  userLocation: null, // { lat, lon, label }
+  userLocation: { ...DEFAULT_LOCATION }, // { lat, lon, label }
   customOrigin: null, // { lat, lon, label }
   customDest: null,   // { lat, lon, label }
   mapPickMode: null,  // null | "user_location" | "origin" | "dest"
@@ -60,6 +88,12 @@ const stopMarkers = {};
 
 const els = {
   cEnginePill: document.getElementById("c-engine-pill"),
+  sourceStatusPill: document.getElementById("source-status-pill"),
+  demoModeBar: document.getElementById("demo-mode-bar"),
+  offlineSlotBar: document.getElementById("offline-slot-bar"),
+  histDaySelect: document.getElementById("hist-day-select"),
+  histPeriodSelect: document.getElementById("hist-period-select"),
+
   btnGps: document.getElementById("btn-gps"),
   btnManualLoc: document.getElementById("btn-manual-loc"),
   mapHint: document.getElementById("map-hint"),
@@ -85,6 +119,10 @@ const els = {
   btnSwapOd: document.getElementById("btn-swap-od"),
   routeSortBar: document.getElementById("route-sort-bar"),
   btnFindRoutes: document.getElementById("btn-find-routes"),
+  routeHistoryWrap: document.getElementById("route-history-wrap"),
+  btnToggleHistory: document.getElementById("btn-toggle-history"),
+  historyCount: document.getElementById("history-count"),
+  historyList: document.getElementById("history-list"),
   routeResults: document.getElementById("route-results"),
 
   // Tab 2: קווים
@@ -127,6 +165,192 @@ function showToast(message, durationMs = 3500) {
 
 function updateCEnginePill(cFunction, details) {
   els.cEnginePill.title = `פונקציית C אחרונה: ${cFunction}() | ${details}`;
+}
+
+/* Modular Jerusalem Bounding-Box GPS Check (no complex accuracy/speed heuristics yet) */
+function isOutsideJerusalemBounds(lat, lon) {
+  return (
+    lat < JERUSALEM_BOUNDS.minLat ||
+    lat > JERUSALEM_BOUNDS.maxLat ||
+    lon < JERUSALEM_BOUNDS.minLon ||
+    lon > JERUSALEM_BOUNDS.maxLon
+  );
+}
+
+function getApiModeParam() {
+  if (state.appMode === "offline" || state.appMode === "gps_disruption" || !navigator.onLine) {
+    return "offline";
+  }
+  return "live";
+}
+
+function appendStage2QueryParams(params) {
+  params.set("mode", getApiModeParam());
+  if (state.histDay) params.set("hist_day", state.histDay);
+  if (state.histPeriod) params.set("hist_period", state.histPeriod);
+}
+
+function updateSourceStatusPill(dataStatus) {
+  els.sourceStatusPill.classList.remove("source-offline", "source-gps-alert");
+  if (state.appMode === "gps_disruption") {
+    els.sourceStatusPill.textContent = "שיבוש GPS • מטמון C";
+    els.sourceStatusPill.classList.add("source-gps-alert");
+    els.sourceStatusPill.title = "זוהה שיבוש GPS מחוץ לירושלים — מציג נתונים ממטמון C והיסטוריה";
+    els.offlineSlotBar.classList.remove("hidden");
+    return;
+  }
+
+  const src = dataStatus && dataStatus.source ? dataStatus.source : getApiModeParam();
+  if (src === "live") {
+    els.sourceStatusPill.textContent = "זמן אמת";
+    els.sourceStatusPill.title = `נתוני זמן אמת (${(dataStatus && dataStatus.reason) || "ok"})`;
+    els.offlineSlotBar.classList.toggle("hidden", state.appMode === "live");
+  } else {
+    const slot = dataStatus && dataStatus.historical_slot;
+    const slotTxt = slot ? `${slot.day_he} ${slot.period_in_he}` : "היסטוריה";
+    els.sourceStatusPill.textContent = `לא מקוון • מטמון C`;
+    els.sourceStatusPill.classList.add("source-offline");
+    els.sourceStatusPill.title = `מקור: ${src} (${(dataStatus && dataStatus.reason) || "offline"}) | ${slotTxt}`;
+    els.offlineSlotBar.classList.remove("hidden");
+  }
+}
+
+function setAppDemoMode(nextMode) {
+  state.appMode = nextMode;
+  els.demoModeBar.querySelectorAll(".demo-mode-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-demo-mode") === nextMode);
+  });
+  els.offlineSlotBar.classList.toggle("hidden", nextMode === "live");
+}
+
+function reloadActiveTab() {
+  if (state.mode === "route") {
+    loadRoutes();
+  } else if (state.mode === "nearby") {
+    loadNearbyGroupedLines(true);
+  } else {
+    loadStopLines();
+  }
+}
+
+async function handleGpsDisruptionFallback(lat, lon) {
+  setAppDemoMode("gps_disruption");
+  updateSourceStatusPill({ source: "c_cache_historical", reason: "gps_disruption" });
+  showToast(
+    `זוהה שיבוש GPS (${lat.toFixed(4)}, ${lon.toFixed(4)} מחוץ לירושלים). עובר למצב לא מקוון ולמיקום ברירת המחדל (${DEFAULT_LOCATION.label}).`,
+    5500
+  );
+  await applyUserLocation(DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lon, DEFAULT_LOCATION.label);
+  map.panTo([DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lon]);
+}
+
+/* Route History Sync (Backend JSON + Browser localStorage mirror for offline resilience) */
+function readLocalHistoryMirror() {
+  try {
+    const raw = localStorage.getItem(LOCAL_HISTORY_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function writeLocalHistoryMirror(items) {
+  try {
+    localStorage.setItem(LOCAL_HISTORY_STORAGE_KEY, JSON.stringify(items.slice(0, 10)));
+  } catch (err) {
+    // Ignore storage quota issues
+  }
+}
+
+async function refreshRouteHistory() {
+  try {
+    const resp = await fetch("/api/history");
+    if (resp.ok) {
+      const data = await resp.json();
+      state.routeHistory = data.history || [];
+      writeLocalHistoryMirror(state.routeHistory);
+      renderRouteHistory();
+      return;
+    }
+  } catch (err) {
+    // Fall back to localStorage mirror when offline
+  }
+  state.routeHistory = readLocalHistoryMirror();
+  renderRouteHistory();
+}
+
+function renderRouteHistory() {
+  els.historyCount.textContent = String(state.routeHistory.length);
+  if (!state.routeHistory.length) {
+    els.historyList.innerHTML = `<div style="font-size:0.72rem;color:#64748b;padding:4px;">אין עדיין מסלולים שמורים בהיסטוריה.</div>`;
+    return;
+  }
+
+  els.historyList.innerHTML = state.routeHistory
+    .map((entry, idx) => {
+      const oLabel = localizePlaceName(entry.origin.label, entry.origin.stop_id);
+      const dLabel = localizePlaceName(entry.destination.label, entry.destination.stop_id);
+      const top = entry.top_summary;
+      const summary = top
+        ? top.is_walk_only
+          ? `הליכה (${top.total_duration_min}\u00A0דק')`
+          : `קו ${escapeHtml(top.lines.join(" ← "))} (${top.total_duration_min}\u00A0דק')`
+        : "";
+      return `
+        <button type="button" class="history-item-btn" data-hist-idx="${idx}">
+          <span>${escapeHtml(oLabel)} &larr; ${escapeHtml(dLabel)}</span>
+          <span class="nowrap" style="font-weight:700;color:#0f766e;">${summary}</span>
+        </button>
+      `;
+    })
+    .join("");
+
+  els.historyList.querySelectorAll(".history-item-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.getAttribute("data-hist-idx"));
+      const entry = state.routeHistory[idx];
+      if (!entry) return;
+
+      if (entry.origin.stop_id) {
+        state.customOrigin = null;
+        populateRouteSelects();
+        els.originSelect.value = `stop:${entry.origin.stop_id}`;
+      } else {
+        state.customOrigin = {
+          lat: entry.origin.lat,
+          lon: entry.origin.lon,
+          label: localizePlaceName(entry.origin.label),
+        };
+        populateRouteSelects();
+        els.originSelect.value = "custom";
+      }
+
+      if (entry.destination.stop_id) {
+        state.customDest = null;
+        populateRouteSelects();
+        els.destSelect.value = `stop:${entry.destination.stop_id}`;
+      } else {
+        state.customDest = {
+          lat: entry.destination.lat,
+          lon: entry.destination.lon,
+          label: localizePlaceName(entry.destination.label),
+        };
+        populateRouteSelects();
+        els.destSelect.value = "custom";
+      }
+
+      if (entry.sort_by && ["duration", "distance", "frequency"].includes(entry.sort_by)) {
+        state.routeSort = entry.sort_by;
+        els.routeSortBar.querySelectorAll(".sort-btn").forEach((b) => {
+          b.classList.toggle("active", b.getAttribute("data-sort") === state.routeSort);
+        });
+      }
+
+      renderUserMarker();
+      loadRoutes(false);
+    });
+  });
 }
 
 function getStopNameHe(stop) {
@@ -293,7 +517,7 @@ async function fetchStops() {
 }
 
 function populateRouteSelects() {
-  const prevOrigin = els.originSelect.value || "stop:1678";
+  const prevOrigin = els.originSelect.value || "gps";
   const prevDest = els.destSelect.value || "stop:1953";
 
   function fillPointSelect(selectEl, customPoint, defaultVal) {
@@ -537,6 +761,7 @@ async function loadNearbyGroupedLines(useActiveChipFilter = false) {
     sort: state.nearbySort,
     view: state.nearbyView,
   });
+  appendStage2QueryParams(params);
   if (state.userLocation) {
     params.set("lat", state.userLocation.lat);
     params.set("lon", state.userLocation.lon);
@@ -602,6 +827,7 @@ async function loadNearbyGroupedLines(useActiveChipFilter = false) {
     data.c_function,
     `${data.stops_count} תחנות קרובות (${state.nearbyView === "flat" ? "רשימה מאוחדת" : "קיבוץ לפי תחנה"}) לפי ${data.sort_by}`
   );
+  updateSourceStatusPill(data.data_status);
 
   renderNearbyChips();
   renderNearbyContent();
@@ -644,6 +870,7 @@ function renderNearbyFlatList() {
           <span class="color-dot" style="background: ${escapeHtml(item.stop_color)}; width:7px; height:7px;"></span>
           <span>${escapeHtml(item.stop_name_he || item.stop_name_en)} • תחנה ${escapeHtml(item.stop_id)} • ${formatMetersHe(item.stop_walk_distance_m)}</span>
         </div>
+        ${item.historical_badge_he ? `<div class="hist-micro-badge">${escapeHtml(item.historical_badge_he)}</div>` : ""}
       </div>
     `
     )
@@ -710,11 +937,12 @@ function renderNearbyGroups() {
               <span class="compact-line-op">${escapeHtml(localizeOperator(line.operator))}</span>
             </div>
             <div class="compact-line-metrics">
-              <span class="metric-chip">${line.duration} דק'</span>
-              <span class="metric-chip">${line.distance} מ'</span>
-              <span class="metric-chip">כל ${line.frequency} דק'</span>
+              <span class="metric-chip">${line.duration}\u00A0דק'</span>
+              <span class="metric-chip">${formatMetersHe(line.distance)}</span>
+              <span class="metric-chip">כל ${line.frequency}\u00A0דק'</span>
             </div>
           </div>
+          ${line.historical_badge_he && !line.is_live ? `<div class="hist-micro-badge">${escapeHtml(line.historical_badge_he)}</div>` : ""}
         `
         )
         .join("");
@@ -769,6 +997,7 @@ async function loadStopLines() {
 
   const t0 = performance.now();
   const params = new URLSearchParams({ sort: state.stopSort });
+  appendStage2QueryParams(params);
   if (state.userLocation) {
     params.set("lat", state.userLocation.lat);
     params.set("lon", state.userLocation.lon);
@@ -798,6 +1027,7 @@ async function loadStopLines() {
     elapsed_ms: elapsedMs,
   });
   updateCEnginePill(data.c_function, `תחנה ${stopId} (${data.sort_by})`);
+  updateSourceStatusPill(data.data_status);
 
   const s = data.stop;
   const walkRefLabel = s.walk_reference === "user" ? "מהמיקום שלך" : "ממרכז הקמפוס";
@@ -831,6 +1061,7 @@ async function loadStopLines() {
         <div class="card-meta" dir="ltr" style="text-align:right;">
           ${escapeHtml(line.origin)} &rarr; ${escapeHtml(line.destination)}
         </div>
+        ${line.historical_badge_he ? `<div class="hist-micro-badge">${escapeHtml(line.historical_badge_he)}</div>` : ""}
       </div>
     `
     )
@@ -924,12 +1155,16 @@ function describeLegHebrew(leg, waitIndex) {
   return `נסיעה בקו ${escapeHtml(leg.line)} (${escapeHtml(fromHe)} &larr; ${escapeHtml(toHe)}, ${leg.stop_count} תחנות, כל ${leg.frequency_min} דק')`;
 }
 
-async function loadRoutes() {
+async function loadRoutes(saveToHistory = true) {
   const origin = resolvePointSelection(els.originSelect.value, state.customOrigin, "מוצא");
   const dest = resolvePointSelection(els.destSelect.value, state.customDest, "יעד");
 
   const t0 = performance.now();
-  const params = new URLSearchParams({ sort: state.routeSort });
+  const params = new URLSearchParams({
+    sort: state.routeSort,
+    save_history: saveToHistory ? "1" : "0",
+  });
+  appendStage2QueryParams(params);
   if (origin.originOrDest === "stop") {
     params.set("origin_stop_id", origin.stopId);
   } else {
@@ -975,6 +1210,10 @@ async function loadRoutes() {
     data.c_function,
     `דורגו ${data.total_candidates_ranked} מסלולים לפי ${data.sort_by} (מוצגים ${state.lastRoutes.length})`
   );
+  updateSourceStatusPill(data.data_status);
+  if (saveToHistory) {
+    refreshRouteHistory();
+  }
 
   if (!state.lastRoutes.length) {
     routeLayer.clearLayers();
@@ -1059,6 +1298,7 @@ function renderRouteCards() {
             <div class="inline-row">${typePillHtml}</div>
           </div>
           <div class="metrics-row">${metricsHtml}</div>
+          ${route.historical_badge_he ? `<div class="hist-micro-badge">${escapeHtml(route.historical_badge_he)}</div>` : ""}
           <div class="formula-box">${buildHebrewDurationFormula(route)}</div>
           <div class="legs-list">${legsHtml}</div>
         </div>
@@ -1255,6 +1495,51 @@ els.btnManualLoc.addEventListener("click", () => setMapPickMode("user_location")
 els.btnPickOrigin.addEventListener("click", () => setMapPickMode("origin"));
 els.btnPickDest.addEventListener("click", () => setMapPickMode("dest"));
 
+/* Stage 2 Demo Mode & Historical Slot Controls */
+els.demoModeBar.querySelectorAll(".demo-mode-btn").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const nextMode = btn.getAttribute("data-demo-mode");
+    if (nextMode === "gps_disruption") {
+      await handleGpsDisruptionFallback(SPOOFED_DEMO_GPS.lat, SPOOFED_DEMO_GPS.lon);
+      return;
+    }
+    setAppDemoMode(nextMode);
+    if (nextMode === "offline") {
+      showToast("מצב לא מקוון פעיל — נטען פרופיל היסטורי מתוך מטמון C.", 3000);
+    } else {
+      showToast("מצב זמן אמת פעיל (עם גיבוי אוטומטי למטמון C בעת תקלה).", 2800);
+    }
+    reloadActiveTab();
+  });
+});
+
+els.histDaySelect.addEventListener("change", () => {
+  state.histDay = els.histDaySelect.value;
+  reloadActiveTab();
+});
+
+els.histPeriodSelect.addEventListener("change", () => {
+  state.histPeriod = els.histPeriodSelect.value;
+  reloadActiveTab();
+});
+
+els.btnToggleHistory.addEventListener("click", () => {
+  const isCollapsed = els.routeHistoryWrap.classList.toggle("collapsed");
+  els.btnToggleHistory.setAttribute("aria-expanded", String(!isCollapsed));
+});
+
+window.addEventListener("offline", () => {
+  setAppDemoMode("offline");
+  showToast("החיבור לאינטרנט נותק — עובר אוטומטית למצב לא מקוון ומטמון C.", 4500);
+  reloadActiveTab();
+});
+
+window.addEventListener("online", () => {
+  if (state.appMode === "offline") {
+    showToast("החיבור לרשת חזר — ניתן לחזור למצב 'זמן אמת' בסרגל העליון.", 3500);
+  }
+});
+
 els.btnGps.addEventListener("click", () => {
   if (!navigator.geolocation) {
     showToast("הדפדפן אינו תומך באיתור מיקום (GPS). השתמש במיקום ידני במפה.");
@@ -1263,8 +1548,16 @@ els.btnGps.addEventListener("click", () => {
   showToast("מאתר מיקום GPS...", 2500);
   navigator.geolocation.getCurrentPosition(
     async (pos) => {
-      await applyUserLocation(pos.coords.latitude, pos.coords.longitude, "המיקום שלי (GPS)");
-      showToast("מיקום GPS עודכן והוזן אוטומטית כמוצא.");
+      const { latitude, longitude } = pos.coords;
+      if (isOutsideJerusalemBounds(latitude, longitude)) {
+        await handleGpsDisruptionFallback(latitude, longitude);
+        return;
+      }
+      if (state.appMode === "gps_disruption") {
+        setAppDemoMode("live");
+      }
+      await applyUserLocation(latitude, longitude, "המיקום שלי (GPS)");
+      showToast("מיקום GPS תקין עודכן והוזן אוטומטית כמוצא.");
     },
     () => {
       showToast("לא ניתן לאתר GPS — ניתן לבחור 'מיקום ידני במפה'.", 4500);
@@ -1300,6 +1593,28 @@ map.on("click", async (evt) => {
 
 /* אתחול ראשוני */
 (async function init() {
+  try {
+    const metaResp = await fetch("/api/historical/meta");
+    if (metaResp.ok) {
+      const meta = await metaResp.json();
+      if (meta.default_slot) {
+        state.histDay = meta.default_slot.day;
+        state.histPeriod = meta.default_slot.period;
+        els.histDaySelect.value = state.histDay;
+        els.histPeriodSelect.value = state.histPeriod;
+      }
+    }
+  } catch (err) {
+    state.histDay = "sun";
+    state.histPeriod = "morning";
+  }
+
+  if (!navigator.onLine) {
+    setAppDemoMode("offline");
+  }
+
   await fetchStops();
-  loadRoutes();
+  renderUserMarker();
+  await refreshRouteHistory();
+  loadRoutes(false);
 })();

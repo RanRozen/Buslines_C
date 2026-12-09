@@ -41,3 +41,4 @@ venv/
 Thumbs.db
 *.pdf
 gemini-code-*.md
+route_history.json

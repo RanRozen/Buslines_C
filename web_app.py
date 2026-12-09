@@ -1,14 +1,21 @@
 """
-Flask Web Server for the Jerusalem / Givat Ram Moovit-Style Transit UI (Stage 1).
+Flask Web Server for the Jerusalem / Givat Ram Moovit-Style Transit UI (Stage 2).
 
-All sorting in both Mode A (Stop View) and Mode B (Route Planner) is executed
-by our compiled C shared library (`libbus.so`) via `bus_binding.py`.
+Integrates:
+- Live Jerusalem transit feeds (`curlbus.app` + HaSadna Open Bus Stride fallback)
+  with strict timeouts, parallel multi-stop fetch, and per-host circuit breakers.
+- Safe `libbuscache.so` single-buffer C cache hydrated with pre-generated
+  historical profiles (`historical_transit_stats.json`) for Offline Mode.
+- Automatic Route History (`route_history.json`) and modular Jerusalem
+  bounding-box GPS disruption detection.
+- 100% of bus line & route sorting executed exclusively in `libbus.so`.
 """
 
 import json
 
 from flask import Flask, jsonify, render_template, request
 
+from history_store import RouteHistoryStore
 from route_engine import (
     DEFAULT_NEARBY_STOPS_COUNT,
     get_nearby_stops_grouped_lines,
@@ -16,10 +23,15 @@ from route_engine import (
     get_stops_with_proximity,
     plan_routes,
 )
-from transit_provider import LocalTransitProvider
+from transit_provider import (
+    LiveTransitProvider,
+    SPOOFED_DEMO_GPS,
+    check_gps_disruption,
+)
 
 app = Flask(__name__)
-provider = LocalTransitProvider()
+provider = LiveTransitProvider()
+history_store = RouteHistoryStore()
 
 
 def _parse_optional_float(value, field_name):
@@ -49,6 +61,33 @@ def index():
     return render_template("index.html")
 
 
+@app.route("/api/historical/meta")
+def api_historical_meta():
+    meta = provider.get_historical_metadata()
+    meta["spoofed_demo_gps"] = SPOOFED_DEMO_GPS
+    return jsonify(meta)
+
+
+@app.route("/api/gps/check")
+def api_gps_check():
+    try:
+        lat = _parse_optional_float(request.args.get("lat"), "lat")
+        lon = _parse_optional_float(request.args.get("lon"), "lon")
+        if lat is None or lon is None:
+            return jsonify({"error": "lat and lon are required"}), 400
+        return jsonify(check_gps_disruption(lat, lon))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route("/api/history", methods=["GET", "DELETE"])
+def api_history():
+    if request.method == "DELETE":
+        history_store.clear()
+        return jsonify({"cleared": True, "history": []})
+    return jsonify({"history": history_store.list_history()})
+
+
 @app.route("/api/stops")
 def api_stops():
     try:
@@ -65,6 +104,9 @@ def api_stops():
 def api_nearby_lines():
     sort_by = request.args.get("sort", "duration")
     view = request.args.get("view", "grouped").strip().lower()
+    mode = request.args.get("mode", "live")
+    hist_day = request.args.get("hist_day")
+    hist_period = request.args.get("hist_period")
     raw_count = request.args.get("count")
     raw_stop_ids = request.args.get("stop_ids")
     try:
@@ -87,6 +129,9 @@ def api_nearby_lines():
             user_lon=user_lon,
             count=count,
             stop_ids=stop_ids,
+            mode=mode,
+            hist_day=hist_day,
+            hist_period=hist_period,
         )
         result["view"] = view
     except ValueError as exc:
@@ -98,6 +143,9 @@ def api_nearby_lines():
 @app.route("/api/stop/<stop_id>/lines")
 def api_stop_lines(stop_id):
     sort_by = request.args.get("sort", "duration")
+    mode = request.args.get("mode", "live")
+    hist_day = request.args.get("hist_day")
+    hist_period = request.args.get("hist_period")
     try:
         user_lat = _parse_optional_float(request.args.get("lat"), "lat")
         user_lon = _parse_optional_float(request.args.get("lon"), "lon")
@@ -107,6 +155,9 @@ def api_stop_lines(stop_id):
             sort_by=sort_by,
             user_lat=user_lat,
             user_lon=user_lon,
+            mode=mode,
+            hist_day=hist_day,
+            hist_period=hist_period,
         )
     except KeyError as exc:
         return jsonify({"error": str(exc)}), 404
@@ -119,6 +170,10 @@ def api_stop_lines(stop_id):
 @app.route("/api/routes")
 def api_routes():
     sort_by = request.args.get("sort", "duration")
+    mode = request.args.get("mode", "live")
+    hist_day = request.args.get("hist_day")
+    hist_period = request.args.get("hist_period")
+    save_history = request.args.get("save_history", "1") != "0"
     origin_stop_id = request.args.get("origin_stop_id")
     dest_stop_id = request.args.get("dest_stop_id")
 
@@ -163,7 +218,21 @@ def api_routes():
             origin_label=origin_label,
             dest_label=dest_label,
             waypoints=waypoints,
+            mode=mode,
+            hist_day=hist_day,
+            hist_period=hist_period,
         )
+
+        if save_history and result.get("routes"):
+            history_store.record_route(
+                origin=result["origin"],
+                destination=result["destination"],
+                sort_by=result["sort_by"],
+                top_route=result["routes"][0],
+                source=result.get("data_status", {}).get("source", "offline_gtfs"),
+                origin_stop_id=origin_stop_id,
+                dest_stop_id=dest_stop_id,
+            )
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 

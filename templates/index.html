@@ -18,11 +18,41 @@
       <header class="app-header">
         <div class="brand-row">
           <h1>תחבורה ציבורית גבעת רם</h1>
-          <span
-            id="c-engine-pill"
-            class="pill pill-c"
-            title="מוין בשפת C (פתח קונסול לפרטים)"
-          >מנוע C</span>
+          <div class="header-badges">
+            <span
+              id="source-status-pill"
+              class="pill pill-source"
+              title="מקור נתונים פעיל"
+            >זמן אמת</span>
+            <span
+              id="c-engine-pill"
+              class="pill pill-c"
+              title="מוין בשפת C (פתח קונסול לפרטים)"
+            >מנוע C</span>
+          </div>
+        </div>
+
+        <div class="demo-mode-strip" id="demo-mode-bar" role="group" aria-label="מצב פעולה">
+          <button class="demo-mode-btn active" data-demo-mode="live" type="button" title="נתוני אמת מהרשת עם גיבוי אוטומטי למטמון C">זמן אמת</button>
+          <button class="demo-mode-btn" data-demo-mode="offline" type="button" title="מצב לא מקוון: נתונים ממטמון C ופרופיל היסטורי">לא מקוון</button>
+          <button class="demo-mode-btn" data-demo-mode="gps_disruption" type="button" title="הדמיית שיבוש GPS מחוץ לירושלים ומעבר בטוח לגיבוי">שיבוש GPS</button>
+        </div>
+
+        <div id="offline-slot-bar" class="offline-slot-bar hidden" aria-label="בחירת חלון זמן היסטורי">
+          <span class="slot-label">פרופיל:</span>
+          <select id="hist-day-select" class="slot-select" aria-label="יום בשבוע">
+            <option value="sun">ראשון</option>
+            <option value="mon">שני</option>
+            <option value="tue">שלישי</option>
+            <option value="wed">רביעי</option>
+            <option value="thu">חמישי</option>
+            <option value="fri">שישי</option>
+          </select>
+          <select id="hist-period-select" class="slot-select" aria-label="חלון זמן">
+            <option value="morning">בוקר</option>
+            <option value="noon">צהריים</option>
+            <option value="evening">ערב</option>
+          </select>
         </div>
 
         <div class="location-strip">
@@ -152,6 +182,16 @@
             <button id="btn-find-routes" class="btn btn-primary btn-search" type="button">
               חפש מסלולים
             </button>
+          </div>
+
+          <div id="route-history-wrap" class="history-strip collapsed">
+            <button id="btn-toggle-history" class="history-toggle-btn" type="button" aria-expanded="false">
+              <span>היסטוריית מסלולים (<span id="history-count">0</span>)</span>
+              <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                <path d="M6 9l6 6 6-6"></path>
+              </svg>
+            </button>
+            <div id="history-list" class="history-list"></div>
           </div>
         </div>
 
