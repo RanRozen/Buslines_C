@@ -25,8 +25,8 @@
 - [איפה המיון ומנוע ה-C באים לידי ביטוי?](#he-c-engine)
 - [חלקי התרגיל (A, B, C) וכל הפיצ'רים במערכת](#he-features)
 - [מבנה הפרויקט](#he-structure)
-- [הרצה מקומית ופריסה ב-Vercel](#he-run-deploy)
-- [בדיקות אוטומטיות וכיסוי (66 בדיקות)](#he-tests)
+- [הרצה מקומית, המחשות CLI ופריסה ב-Vercel](#he-run-deploy)
+- [בדיקות אוטומטיות וכיסוי (67 בדיקות)](#he-tests)
 
 ---
 
@@ -48,7 +48,7 @@
 
 | מסך / פיצ'ר במערכת | מה ממוין | פונקציית C המופעלת | ספריית C | פרטים טכניים |
 | :--- | :--- | :--- | :--- | :--- |
-| **טאב `קווים` (תצוגה מקובצת ושטוחה)** | בחירת 5 התחנות הקרובות ביותר + מיון הקווים לפי זמן (`DURATION`), מרחק (`DISTANCE`), תדירות (`FREQUENCY`) או שם קו (`NAME`) | `bus_quick_sort()` / `bus_bubble_sort()` | `libbus.so` | בתצוגה השטוחה מתבצע איחוד חכם (Smart Deduplication) לקו אחד לכל מספר קו, ואז מיון גלובלי ב-C לפי המרחק האמיתי לתחנה או המדד הנבחר. |
+| **טאב `קווים` (תצוגה מקובצת ושטוחה)** | בחירת כל התחנות הקרובות ברדיוס `500` מ' (עד 25 תחנות) + מיון הקווים לפי זמן (`DURATION`), מרחק (`DISTANCE`), תדירות (`FREQUENCY`) או שם קו (`NAME`) | `bus_quick_sort()` / `bus_bubble_sort()` | `libbus.so` | בתצוגה השטוחה מתבצע איחוד חכם (Smart Deduplication) לקו אחד לכל מספר קו, ואז מיון גלובלי ב-C לפי המרחק האמיתי לתחנה או המדד הנבחר. |
 | **טאב `תחנה` (תחנה בודדת)** | מיון כל הקווים העוברים בתחנה הנבחרת לפי 4 קריטריונים + מיון תחנות לפי קרבה למשתמש | `bus_quick_sort()` / `bus_bubble_sort()` | `libbus.so` | `DURATION`, `DISTANCE` ו-`FREQUENCY` רצים ב-Quick Sort; `NAME` רץ ב-Bubble Sort (`strcmp`). |
 | **טאב `מסלול` (תכנון מסלול דלת-לדלת)** | דירוג כל המסלולים המועמדים (ישירים + 1 החלפה + הליכה בלבד) לפי זמן כולל, מרחק הליכה או תדירות אפקטיבית | `bus_quick_sort()` | `libbus.so` | לאחר איחוד קווים שקולים (תדירות הרמונית) ופסילת פניות פרסה (Backtracking / U-Turn), כל המועמדים (עד 150) מועברים ל-C, ורק ה-Top 5 מוצגים (כולל הבטחת מסלול הליכה למרחק `< 1.5 ק"מ`). |
 | **מצב `לא מקוון / שיבוש GPS`** | שמירת תמונת מצב היסטורית ב-`O(1)` במטמון C וקריאתה לפני מיון מחדש | `update_cache_from_network()`, `get_cached_buses()` + `bus_quick_sort()` / `bus_bubble_sort()` | `libbuscache.so` + `libbus.so` | עיכובים היסטוריים לפי מיקום התחנה במסלול (`תחילת מסלול` / `אמצע מסלול` / `סוף מסלול`), יום ושעה נטענים למאגר C קבוע (עד 64 רשומות) וממוינים מחדש ב-`libbus.so`. |
@@ -70,19 +70,25 @@
   - **1,296** קווים (**7** מסלולי רכבת קלה: `L1`, `L3`, `L4`), **26,191** שיוכי תחנה-קו (`stop_lines`) עם תיוג `start` / `middle` / `end`, ו-**24,895** קשתות מסדרון (`corridor_edges`).
   - **1,295** גיאומטריות כביש ומסילה מפושטות מתוך `shapes.txt` בגודל מסד נתונים כולל של **`8.91 MB`** בלבד.
 
-#### דיוק מפה, מסלולים ו-UX מתקדם
+#### דיוק מפה, מסלולי הליכה אמיתיים, הנפשת מיון ו-UX מתקדם
 - **מסלולים צמודי כביש ומסילה (`shapes.txt`):** פישוט Douglas-Peucker (`0.00015 deg`, דיוק ~15 מ') וחיתוך מקטע מדויק בין תחנת העלייה לתחנת הירידה עבור 5 המסלולים הסופיים בלבד — לשמירה על ביצועים מתחת לשנייה.
+- **שבילי הליכה אמיתיים להולכי רגל (OSRM Foot Routing):** עבור המסלול הנבחר במפה, כל מקטע הליכה מצויר מיידית בקו מקווקו (0 מ"ש השהיה) ומשודרג במקביל למסלול מדרכות אמיתי דרך `routing.openstreetmap.de/routed-foot` עם Timeout של `2` שניות (`AbortController`). עד `50` מקטעי הליכה נשמרים ב-`localStorage` להצגה גם במצב לא מקוון, עם חזרה שקטה לקו מקווקו במקרה של ניתוק או Timeout.
+- **מודל הנפשת מיון אינטראקטיבי ב-C + כפתור `"הנפשה"`:**
+  - כפתור `"הנפשה"` בחלק העליון-שמאלי של הכותרת (`title="מנפיש את אלגוריתם המיון"`, ברירת מחדל כבוי באדום, פעיל בירוק) בצמוד לתגית מצב החיבור בשפת צבעים אחידה (ירוק למצב זמן אמת, אדום למצב לא מקוון).
+  - כאשר `"הנפשה"` פעיל (ירוק), לחיצה על כל כפתור מיון (`זמן נסיעה`, `מרחק`, `תדירות`, `שם קו`) פותחת חלון מודלי המציג צעד-אחר-צעד את אלגוריתמי ה-C המדויקים מתוך `sort_bus_lines.c` — **Quick Sort** (`partition`, `pivot`, מצביעי `i` ו-`j`, טווח פעיל) או **Bubble Sort** (`strcmp`, `last`, `ptr`, `ptr+1`) — על הפריטים האמיתיים המוצגים על המסך, עם שליטת נגן/השהה, צעד קדימה/אחורה, הפעלה מחדש, מוני השוואות/החלפות ומחוון מהירות **`0.5x`–`4x`**. (כאשר `"הנפשה"` כבוי, המיון רץ ישירות ללא פתיחת חלון).
 - **איחוד קווים שקולים ופסילת פניות פרסה (Backtracking / U-Turn):**
   - קווים חלופיים על אותן תחנות מתאחדים לאפשרות אחת (למשל `L3 / L4` או `66 / 66א`) עם זמן המתנה מינימלי ותדירות אפקטיבית הרמונית, כך שה-Top 5 מציגים 5 מסלולים שונים באמת.
   - הכללת שני הרציפים (צפון/דרום) של תחנת הרכבת הקלה הקרובה (`LIGHT_RAIL_SIBLING_RADIUS_M = 80m`) ופסילת החלפות שכוללות חזרה לתחנת המוצא (`120m`), פניית פרסה חדה (`cos < -0.5` הרחק מהיעד), או פינג-פונג מיותר בין רכבות קלות.
-- **צבעי החלפה נפרדים וסנכרון מפה-כרטיס:** מקטע ראשון בצהוב בוהק (`#FACC15`), מקטע שני בטורקיז (`#06B6D4`), שניהם מעל קו תיחום שחור (`#111827`), תחנות במסגרת שחורה, ותחנת החלפה מודגשת בעיגול לבן מוגדל — עם נקודות וגבולות תואמים בכרטיס המסלול.
+- **מפה נקייה, צבעי החלפה נפרדים וסנכרון מפה-כרטיס:** במצב `מסלול` מוסתרות תחנות הרקע הכלליות כדי להדגיש רק את המסלול הנבחר; מקטע ראשון בצהוב בוהק (`#FACC15`), מקטע שני בטורקיז (`#06B6D4`), שניהם מעל קו תיחום שחור (`#111827`), תחנות במסגרת שחורה, ותחנת החלפה מודגשת בעיגול לבן מוגדל.
 - **כרטיסי קווים נקיים ובידוד כיווניות BiDi:**
   - סיכום מסלול מתומצת בעברית (`התחלה ← סוף`, כגון `הר הצופים ← גבעת רם` או `ת. מרכזית ← גבעת רם`) במקום שם המפעיל, עם הצגת המסלול המלא ושם המפעיל ב-Tooltip.
   - תגית זמן נסיעה עם אייקון מטרה ו-Tooltip `זמן לתחנה סופית`, הסרת תגיות מרחק כפולות, ובידוד `<bdi dir="ltr">` + Unicode LRI/PDI לכל מספר קו למניעת שיבושי כיווניות כמו `66א / 66` או `42א / 9`.
 
-#### זמן אמת, מצב לא מקוון ואיתור GPS אמין
+#### זמן אמת, מצב לא מקוון (PWA), שימור מיקום ואיתור GPS אמין
 - **ספירה ירוקה מבוססת שעון ולו"ז GTFS:** חישוב הגעה קרובה דטרמיניסטי (`2'`, `עכשיו`) ללא קריאות רשת חיצוניות איטיות, כאשר התדירות (`תדירות: כל X דק'`) מופיעה ב-Tooltip במצב זמן אמת ובמקום הספירה במצב לא מקוון.
-- **מתג דו-מצבי מאוחד (`זמן אמת` / `לא מקוון / שיבוש GPS`):** מפעיל בדיקת גבולות ירושלים (`31.68..31.86`, `35.10..35.30`), חזרה בטוחה לתחנה מרכזית (`31.788481, 35.202605`), בורר יום וחלון זמן (`ראשון בבוקר` מול `שלישי בצהריים`), והיסטוריית מסלולים אוטומטית (`route_history.json` + `localStorage`).
+- **מתג דו-מצבי מאוחד (`זמן אמת` / `לא מקוון / שיבוש GPS`) + שימור מיקום:**
+  - במעבר למצב `לא מקוון / שיבוש GPS`, אם המשתמש כבר הגדיר מיקום באמצעות GPS או נעיצה ידנית במפה — המיקום הנבחר נשמר במדויק (וחזרה לתחנה מרכזית `31.788481, 35.202605` מתבצעת רק כאשר לא נבחר מיקום אישי או בזיהוי שיבוש GPS מחוץ לגבולות ירושלים `31.68..31.86`, `35.10..35.30`).
+  - כולל בורר יום וחלון זמן (`ראשון בבוקר` מול `שלישי בצהריים`), סנכרון מלא של תגית `"לא מקוון"`, תמיכת PWA לא מקוונת מלאה (`static/sw.js`, `static/manifest.json` עם מטמון App Shell, אריחי מפה ו-API), והיסטוריית Top 10 מסלולים המבוססת על מונה לחיצות (`route_history.json` + `localStorage`).
 - **איתור GPS דו-שלבי + מניעת Cache במובייל:** בדיקת `window.isSecureContext`, ניסיון דיוק גבוה עם fallback אוטומטי ל-Wi-Fi/סלולר על שגיאות 2/3, הצגת קוד ושגיאה מדויקים, ו-cache-busting (`?v=<mtime>` + `Cache-Control: no-cache`) ל-Safari ו-Chrome במובייל.
 
 ---
@@ -97,13 +103,13 @@
 | **חלק B — המחשות מצביעים (C99)** | `visualize_bus_quick_sort.c`, `visualize_bus_bubble_sort.c` | עקיבת מצביעים וזיכרון חינוכית עצמאית ל-Quick Sort ול-Bubble Sort. |
 | **חלק C — מטמון C ונתוני גבעת רם** | `bus_cache.c`, `bus_cache.h`, `cache_binding.py`, `jerusalem_givat_ram_transit.json`, `historical_transit_stats.json`, `generate_historical_stats.py` | מאגר מטמון C (עד 64 קווים), מסד הגיבוי של גבעת רם ופרופילים היסטוריים. |
 | **חלק C — מסד ירושלים ומנוע ניתוב** | `build_jerusalem_db.py`, `transit_provider.py`, `route_engine.py`, `history_store.py` | בניית `jerusalem_transit.db` (עם `shapes.txt`), נרמול C, איחוד קווים, פסילת פרסות ומיון דרך `libbus.so`. |
-| **חלק C — שרת Web וממשק מפה** | `web_app.py`, `templates/index.html`, `static/style.css`, `static/app.js`, `requirements.txt` | שרת Flask + ממשק עברי RTL עם Leaflet/OSM ב-3 טאבים (`מסלול`, `קווים`, `תחנה`). |
-| **בדיקות אוטומטיות ו-CLI** | `test_web_routing.py`, `test_stage2_live_offline.py`, `test_jerusalem_db_and_realtime.py`, `simulate_routing.py`, `transit_loader.py` | 32 בדיקות אינטגרציה, ניתוב, לא מקוון, GTFS ו-BiDi + כלי הדמיה בשורת פקודה. |
+| **חלק C — שרת Web, PWA וממשק מפה** | `web_app.py`, `templates/index.html`, `static/style.css`, `static/app.js`, `static/sw.js`, `static/manifest.json`, `requirements.txt`, `Dockerfile.vercel` | שרת Flask + ממשק עברי RTL עם Leaflet/OSM, שבילי הליכה OSRM, מודל הנפשת מיון ב-C, ותמיכת PWA לא מקוונת. |
+| **בדיקות אוטומטיות ו-CLI** | `test_web_routing.py`, `test_stage2_live_offline.py`, `test_jerusalem_db_and_realtime.py`, `simulate_routing.py`, `transit_loader.py` | 33 בדיקות אינטגרציה, ניתוב, לא מקוון, GTFS ו-BiDi + כלי הדמיה בשורת פקודה. |
 
 ---
 
 <a id="he-run-deploy"></a>
-### 5. הרצה מקומית ופריסה ב-Vercel
+### 5. הרצה מקומית, המחשות CLI ופריסה ב-Vercel
 
 > [!WARNING]
 > יש לקמפל את הספריות `libbus.so` ו-`libbuscache.so` בתיקיית השורש לפני הפעלת השרת או הבדיקות. כל קובצי ה-C מתקמפלים ללא אזהרות תחת דגלי C99 מחמירים (`-std=c99 -Wall -Wextra -Wvla`).
@@ -115,7 +121,7 @@
 gcc -std=c99 -Wall -Wextra -Wvla -shared -fPIC sort_bus_lines.c -o libbus.so
 gcc -std=c99 -Wall -Wextra -Wvla -shared -fPIC bus_cache.c -o libbuscache.so
 
-# 2. Install Python dependency (Flask)
+# 2. Install Python dependencies (Flask, Gunicorn)
 pip install -r requirements.txt
 
 # 3. (Optional) Build All-Jerusalem SQLite DB from official MoT GTFS zip (~8.91 MB)
@@ -126,14 +132,27 @@ python web_app.py
 # Open http://127.0.0.1:5000
 ```
 
+</div>
+
+#### המחשות מיון ומצביעים בשורת הפקודה (חלק B — CLI Sorting Visualizers)
+לצד ההנפשה האינטראקטיבית בממשק ה-Web (`"הנפשה"`), הפרויקט כולל שני כלי CLI עצמאיים בשפת C99 המציגים כתובות זיכרון מדומות (`0x1000 + k * 36`), התקדמות מצביעים (`start`, `end`, `i`, `j`, `pivot` / `last`, `ptr`, `ptr + 1`), השוואות והחלפות בזיכרון ללא כל שינוי בקובצי תרגיל 2 המקוריים:
+
+<div dir="ltr">
+
 ```powershell
-# 5. Compile & run Part B pointer visualizations and native Exercise 2 C tests
+# Quick Sort pointer & memory visualizer (Windows PowerShell)
 gcc -std=c99 -Wall -Wextra -Wvla visualize_bus_quick_sort.c -o visualize_bus_quick_sort.exe
 .\visualize_bus_quick_sort.exe
 
+# Bubble Sort pointer & memory visualizer (Windows PowerShell)
 gcc -std=c99 -Wall -Wextra -Wvla visualize_bus_bubble_sort.c -o visualize_bus_bubble_sort.exe
 .\visualize_bus_bubble_sort.exe
 
+# Linux / macOS equivalents:
+# gcc -std=c99 -Wall -Wextra -Wvla visualize_bus_quick_sort.c -o visualize_bus_quick_sort && ./visualize_bus_quick_sort
+# gcc -std=c99 -Wall -Wextra -Wvla visualize_bus_bubble_sort.c -o visualize_bus_bubble_sort && ./visualize_bus_bubble_sort
+
+# Native Exercise 2 C test suite
 gcc -std=c99 -Wall -Wextra -Wvla main.c sort_bus_lines.c test_bus_lines.c -o sort_lines.exe
 "3`n68,120,24,8`n9,180,18,12`n14,180,22,10" | .\sort_lines.exe test
 ```
@@ -148,16 +167,16 @@ gcc -std=c99 -Wall -Wextra -Wvla main.c sort_bus_lines.c test_bus_lines.c -o sor
 ---
 
 <a id="he-tests"></a>
-### 6. בדיקות אוטומטיות וכיסוי (66 בדיקות עוברות)
+### 6. בדיקות אוטומטיות וכיסוי (67 בדיקות עוברות)
 
 | חבילת בדיקות | כמות | מה נבדק |
 | :--- | :---: | :--- |
 | `test_bus_binding.py` | **26** | `quick_sort` (`DISTANCE`, `DURATION`, `FREQUENCY`), `bubble_sort` (`NAME`), מקרי קצה, גלישת 32-bit, ולידציית `[a-z0-9]` ודחיית `bool`/`float`. |
-| `test_web_routing.py` | **12** | Haversine, 4 מיוני C ב-`תחנה` וב-`קווים`, איחוד חכם בתצוגה השטוחה, סינון 5 צבעים, Top 5 והבטחת מסלול הליכה `< 1.5 ק"מ`. |
+| `test_web_routing.py` | **12** | Haversine, 4 מיוני C ב-`תחנה` וב-`קווים` (רדיוס 500 מ'), איחוד חכם בתצוגה השטוחה, סינון תחנות, Top 5, הבטחת מסלול הליכה `< 1.5 ק"מ`, PWA `/sw.js`, וכפתור/מודל `"הנפשה"` (`0.5x–4x`). |
 | `test_stage2_live_offline.py` | **8** | פיזיקת עיכובים `start`/`middle`/`end`, טעינת `libbuscache.so` ללא דריסה, היסטוריית מסלולים, וזיהוי שיבוש GPS מחוץ לירושלים. |
-| `test_jerusalem_db_and_realtime.py` | **12** | ספירת GTFS מבוססת שעון, נרמול עברית ל-C, `L1`/`L3`/`L4`, איחוד חלופות ותדירות הרמונית, קיצורי שמות בעברית, `shapes.txt` + Douglas-Peucker, בידוד BiDi (`66א / 66`, `42א / 9`), ומניעת פניות פרסה + רציפי רכבת קלה מקבילים. |
+| `test_jerusalem_db_and_realtime.py` | **13** | ספירת GTFS מבוססת שעון, נרמול עברית ל-C, `L1`/`L3`/`L4`, איחוד חלופות ותדירות הרמונית, קיצורי שמות בעברית, `shapes.txt` + Douglas-Peucker, בידוד BiDi (`66א / 66`, `42א / 9`), מניעת פניות פרסה + רציפי רכבת קלה מקבילים, והיסטוריית Top 10 מבוססת לחיצות + תגית לא מקוון. |
 | `main.c` (`sort_lines.exe test`) | **8** | בדיקות C מקוריות לאימות סדר ושימור איברים (`is_equal`) בכל 4 המיונים. |
-| **סה"כ** | **66** | **66 / 66 בדיקות עוברות (58 Python + 8 C)** |
+| **סה"כ** | **67** | **67 / 67 בדיקות עוברות (59 Python + 8 C)** |
 
 <div dir="ltr">
 
@@ -188,8 +207,8 @@ python test_jerusalem_db_and_realtime.py
 - [Where C Sorting & Caching Are Used](#en-c-engine)
 - [Exercise Parts (A, B, C) & All System Features](#en-features)
 - [Project Structure](#en-structure)
-- [Local Setup & Vercel Container Deployment](#en-run-deploy)
-- [Automated Test Suite & Coverage (66 Tests)](#en-tests)
+- [Local Setup, CLI Sorting Visualizers & Vercel Deployment](#en-run-deploy)
+- [Automated Test Suite & Coverage (67 Tests)](#en-tests)
 
 ---
 
@@ -211,7 +230,7 @@ The core architectural invariant is that **100% of user-facing sorting runs nati
 
 | UI Feature / Mode | What Is Ranked | C Function Executed | C Library | Implementation Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **`קווים` Tab (5 Nearby Stops — Grouped & Flat)** | Selects the 5 nearest stops by Haversine distance + sorts lines by `DURATION`, `DISTANCE`, `FREQUENCY`, or `NAME` | `bus_quick_sort()` / `bus_bubble_sort()` | `libbus.so` | Flat view applies sort-aware smart deduplication (1 entry per unique bus/Light Rail line) and ranks globally in C using real walking distance on `DISTANCE`. |
+| **`קווים` Tab (500 m Nearby Stops — Grouped & Flat)** | Selects all stops within `500 m` (up to 25 stops) by Haversine distance + sorts lines by `DURATION`, `DISTANCE`, `FREQUENCY`, or `NAME` | `bus_quick_sort()` / `bus_bubble_sort()` | `libbus.so` | Flat view applies sort-aware smart deduplication (1 entry per unique bus/Light Rail line) and ranks globally in C using real walking distance on `DISTANCE`. |
 | **`תחנה` Tab (Single Stop Explorer)** | Ranks all bus & Light Rail lines at any selected Jerusalem stop across all 4 criteria + ranks viewport stops by proximity | `bus_quick_sort()` / `bus_bubble_sort()` | `libbus.so` | Numeric criteria (`DURATION`, `DISTANCE`, `FREQUENCY`) use Quick Sort; `NAME` uses Bubble Sort (`strcmp`). |
 | **`מסלול` Tab (Door-to-Door Route Planner)** | Ranks direct, 1-transfer, and walking-only candidates by total chained duration, total walking meters, or effective bottleneck frequency | `bus_quick_sort()` | `libbus.so` | After equivalent-line merging (harmonic headway) and backtracking/U-turn filtering, up to 150 candidates are passed to C `bus_quick_sort()`; Top 5 are displayed (with a guaranteed walking-only option when direct distance `< 1.5 km`). |
 | **Unified `לא מקוון / שיבוש GPS` Mode** | Hydrates and reads back O(1) historical stop/line delay profiles from C memory before C re-sorting | `update_cache_from_network()`, `get_cached_buses()` + `bus_quick_sort()` / `bus_bubble_sort()` | `libbuscache.so` + `libbus.so` | Computes O(1) `start`/`middle`/`end` cumulative boarding delays by day & time window, stores stop-qualified snapshots (<= 64 entries) in `libbuscache.so`, and re-sorts in `libbus.so`. |
@@ -233,19 +252,25 @@ The core architectural invariant is that **100% of user-facing sorting runs nati
   - **1,296** routes (**7** Light Rail routes displayed cleanly as `L1`, `L3`, `L4`), **26,191** `stop_lines` entries tagged with `route_position` (`start`/`middle`/`end`), and **24,895** `corridor_edges`.
   - **1,295** road- and rail-following GTFS shapes extracted from `shapes.txt` — total database size is **`8.91 MB`**.
 
-#### Map Accuracy, Routing Intelligence & UI Polish
+#### Map Accuracy, Real Pedestrian Paths, Interactive C Sort Visualizer & UI Polish
 - **Road-Hugging GTFS Shapes (`shapes.txt`):** Iterative Douglas-Peucker simplification (`0.00015 deg`, ~15 m tolerance) with forward boarding-to-alighting polyline slicing applied exclusively to the final Top 5 routes after C sorting (preserving sub-second routing).
+- **Real Pedestrian Walking Paths (OSRM Foot Routing):** For the selected route on the map, each walking leg renders immediately as a dashed line (0 ms delay) and asynchronously upgrades to real sidewalk geometry via `routing.openstreetmap.de/routed-foot` with a `2`-second `AbortController` timeout. Up to `50` pedestrian legs are cached in `localStorage` for offline rendering, with a silent dashed-line fallback on timeout or offline state.
+- **Interactive C Sorting Animation Modal & `"הנפשה"` Toggle:**
+  - Top-left `"הנפשה"` toggle button (`title="מנפיש את אלגוריתם המיון"`, default OFF/Red, toggles ON/Green, fixed label text) paired with unified Green (Live) / Red (Offline) connection status badge colors.
+  - When `"הנפשה"` is ON (Green), clicking any sort button (`DURATION`, `DISTANCE`, `FREQUENCY`, `NAME`) opens a centered modal animating step-by-step the exact `sort_bus_lines.c` algorithms — **Quick Sort** (`partition`, `pivot`, `i`, `j`, active range) or **Bubble Sort** (`strcmp`, `last`, `ptr`, `ptr+1`) — over the actual routes/lines currently on screen, with Play/Pause, Step Backward/Forward, Replay, live comparison/swap counters, and a **`0.5x`–`4x` speed slider**. When OFF (Red), sorting executes normally with no modal.
 - **Equivalent Alternative Merging & Backtracking / U-Turn Prevention:**
   - Merges alternative lines sharing identical stop pairs into single combined options (e.g., `L3 / L4`, `66 / 66א`, capped at 4 displayed lines with `+N`) using minimum wait time and harmonic combined headway `max(1, round(1 / sum(1 / f_i)))`.
   - Automatically includes opposite-direction sibling Light Rail platforms (`LIGHT_RAIL_SIBLING_RADIUS_M = 80 m`) and rejects 1-transfer candidates that revisit origin stops (`120 m`), overshoot the destination, execute > 120° U-turns away from the destination (`cos < -0.5`), or ping-pong redundantly on the same Light Rail track.
-- **Distinct Transfer Leg Colors & Card-to-Map Sync:** Leg 1 renders in bright yellow (`#FACC15`) and Leg 2 in vivid cyan (`#06B6D4`), both over `#111827` dark casing with color-matched black-ringed station markers and a highlighted white-filled transfer station marker, synced with matching colored dots and borders in the route card.
+- **Decluttered Map, Distinct Transfer Leg Colors & Card-to-Map Sync:** Route mode hides unrelated background transit stops so the selected route pops cleanly; Leg 1 renders in bright yellow (`#FACC15`) and Leg 2 in vivid cyan (`#06B6D4`), both over `#111827` dark casing with color-matched black-ringed station markers and a highlighted white-filled transfer station marker.
 - **Compact Line Cards & Per-Token BiDi Isolation:**
   - Displays concise Hebrew origin-to-destination route summaries (`התחלה ← סוף`, e.g., `הר הצופים ← גבעת רם`, `ת. מרכזית ← גבעת רם`) next to each line badge instead of the operator name, placing the full untruncated route and operator inside the hover tooltip.
   - Adds a target/bullseye icon on duration badges with tooltip `זמן לתחנה סופית`, removes redundant line-level distance pills, and isolates every merged line token with `<bdi dir="ltr">` + Unicode LRI/PDI so mixed Hebrew/numeric labels like `66א / 66` and `42א / 9` never scramble visually.
 
-#### Live Clock Countdown, Unified Offline/GPS Disruption Mode & 2-Stage Geolocation
+#### Live Clock Countdown, Unified Offline/PWA Mode, Location Preservation & 2-Stage Geolocation
 - **Clock-Based Green Live Countdown:** Deterministic GTFS headway countdown (`2'`, `עכשיו`) with zero slow external HTTP calls; frequency (`תדירות: כל X דק'`) appears on hover in Live mode and replaces the green badge in Offline mode.
-- **Unified 2-State Mode Control (`זמן אמת` | `לא מקוון / שיבוש GPS`):** Validates coordinates against the Jerusalem bounding box (`31.68..31.86`, `35.10..35.30`), safely falls back to Central Station Light Rail (`31.788481, 35.202605`), exposes an inline day/time-window selector (`ראשון בבוקר` vs. `שלישי בצהריים`), and persists automatic route history (`route_history.json` + `localStorage`).
+- **Unified 2-State Mode Control (`זמן אמת` | `לא מקוון / שיבוש GPS`) + Location Preservation:**
+  - Switching to `לא מקוון / שיבוש GPS` preserves the user's active GPS or manually pinned map location instead of resetting it (falling back to Central Station Light Rail `31.788481, 35.202605` only when no custom/GPS location has been set yet or when actual GPS coordinates fall outside the Jerusalem bounding box `31.68..31.86`, `35.10..35.30`).
+  - Includes an inline day/time-window selector (`ראשון בבוקר` vs. `שלישי בצהריים`), always-synced `"לא מקוון"` status badge, true offline PWA Service Worker support (`static/sw.js`, `static/manifest.json` caching App Shell, map tiles, and API responses), and a click-counter Top 10 route history (`route_history.json` + `localStorage`).
 - **2-Stage Mobile Geolocation & Cache-Busting:** Checks `window.isSecureContext`, attempts high-accuracy GPS (`maximumAge: 30s`) with automatic Wi-Fi/network fallback on error codes 2/3, reports exact diagnostic error codes, and appends mtime-based `?v=` query strings plus `Cache-Control: no-cache` headers for reliable mobile Safari/Chrome updates.
 
 ---
@@ -260,13 +285,13 @@ The core architectural invariant is that **100% of user-facing sorting runs nati
 | **Part B — Pointer Visualizations** | `visualize_bus_quick_sort.c`, `visualize_bus_bubble_sort.c` | Standalone C99 memory/pointer traces for Quick Sort and Bubble Sort. |
 | **Part C — C Cache & Givat Ram Data** | `bus_cache.c`, `bus_cache.h`, `cache_binding.py`, `jerusalem_givat_ram_transit.json`, `historical_transit_stats.json`, `generate_historical_stats.py` | 64-entry C snapshot cache (`libbuscache.so`), fallback Givat Ram GTFS JSON, and historical profile generator. |
 | **Part C — All-Jerusalem DB & Routing** | `build_jerusalem_db.py`, `transit_provider.py`, `route_engine.py`, `history_store.py` | Streaming MoT GTFS builder (`shapes.txt`, `canonical_trips`), C normalization, equivalent-line merging, U-turn filtering, and C sorting orchestration. |
-| **Part C — Flask Server & Web UI** | `web_app.py`, `templates/index.html`, `static/style.css`, `static/app.js`, `requirements.txt` | Flask REST API + 3-tab Hebrew RTL Leaflet/OSM UI (`מסלול`, `קווים`, `תחנה`). |
-| **Automated Tests & CLI Tools** | `test_web_routing.py`, `test_stage2_live_offline.py`, `test_jerusalem_db_and_realtime.py`, `simulate_routing.py`, `transit_loader.py` | 32 routing, offline, GTFS, shape, BiDi, and regression tests + CLI utilities. |
+| **Part C — Flask Server, PWA & Web UI** | `web_app.py`, `templates/index.html`, `static/style.css`, `static/app.js`, `static/sw.js`, `static/manifest.json`, `requirements.txt`, `Dockerfile.vercel` | Flask REST API + 3-tab Hebrew RTL Leaflet/OSM UI (`מסלול`, `קווים`, `תחנה`), OSRM pedestrian routing, C sort visualizer modal, and PWA offline support. |
+| **Automated Tests & CLI Tools** | `test_web_routing.py`, `test_stage2_live_offline.py`, `test_jerusalem_db_and_realtime.py`, `simulate_routing.py`, `transit_loader.py` | 33 routing, offline, GTFS, shape, BiDi, history, and regression tests + CLI utilities. |
 
 ---
 
 <a id="en-run-deploy"></a>
-### 5. Local Setup & Vercel Container Deployment
+### 5. Local Setup, CLI Sorting Visualizers & Vercel Deployment
 
 > [!WARNING]
 > Both C shared libraries (`libbus.so` and `libbuscache.so`) must be compiled in the project root before starting `web_app.py` or running Python tests. All C sources compile cleanly with zero warnings under `-std=c99 -Wall -Wextra -Wvla`.
@@ -276,7 +301,7 @@ The core architectural invariant is that **100% of user-facing sorting runs nati
 gcc -std=c99 -Wall -Wextra -Wvla -shared -fPIC sort_bus_lines.c -o libbus.so
 gcc -std=c99 -Wall -Wextra -Wvla -shared -fPIC bus_cache.c -o libbuscache.so
 
-# 2. Install Python dependency
+# 2. Install Python dependencies (Flask, Gunicorn)
 pip install -r requirements.txt
 
 # 3. (Optional) Rebuild All-Jerusalem SQLite DB from official MoT GTFS zip (~8.91 MB)
@@ -287,14 +312,23 @@ python web_app.py
 # Visit http://127.0.0.1:5000
 ```
 
+#### CLI Sorting Visualizers (Part B — Standalone C99 Memory & Pointer Traces)
+In addition to the browser's interactive `"הנפשה"` modal, two standalone C99 CLI visualizers demonstrate pointer arithmetic (`0x1000 + k * 36` simulated addresses, pointer positions, comparisons, swaps, and edge-case guards) without modifying any original Exercise 2 files:
+
 ```powershell
-# 5. Compile & run Part B pointer visualizations and Exercise 2 native C test suite
+# Quick Sort pointer & memory visualizer (Windows PowerShell)
 gcc -std=c99 -Wall -Wextra -Wvla visualize_bus_quick_sort.c -o visualize_bus_quick_sort.exe
 .\visualize_bus_quick_sort.exe
 
+# Bubble Sort pointer & memory visualizer (Windows PowerShell)
 gcc -std=c99 -Wall -Wextra -Wvla visualize_bus_bubble_sort.c -o visualize_bus_bubble_sort.exe
 .\visualize_bus_bubble_sort.exe
 
+# Linux / macOS equivalents:
+# gcc -std=c99 -Wall -Wextra -Wvla visualize_bus_quick_sort.c -o visualize_bus_quick_sort && ./visualize_bus_quick_sort
+# gcc -std=c99 -Wall -Wextra -Wvla visualize_bus_bubble_sort.c -o visualize_bus_bubble_sort && ./visualize_bus_bubble_sort
+
+# Exercise 2 native C test suite
 gcc -std=c99 -Wall -Wextra -Wvla main.c sort_bus_lines.c test_bus_lines.c -o sort_lines.exe
 "3`n68,120,24,8`n9,180,18,12`n14,180,22,10" | .\sort_lines.exe test
 ```
@@ -307,16 +341,16 @@ Because the backend executes natively compiled C99 shared libraries (`libbus.so`
 ---
 
 <a id="en-tests"></a>
-### 6. Automated Test Suite & Coverage (66 Passing Tests)
+### 6. Automated Test Suite & Coverage (67 Passing Tests)
 
 | Test Suite | Tests | Verified Coverage |
 | :--- | :---: | :--- |
 | `test_bus_binding.py` | **26** | `quick_sort` (`DISTANCE`, `DURATION`, `FREQUENCY`), `bubble_sort` (`NAME`), structural edge cases, 32-bit C `int` bounds, `[a-z0-9]` validation, `bool`/`float` rejection. |
-| `test_web_routing.py` | **12** | Haversine proximity, all 4 C sorts in `תחנה`/`קווים`, flat smart deduplication & chip toggling, Top 5 limit, `< 1.5 km` walking-only guarantee, Flask endpoints. |
+| `test_web_routing.py` | **12** | Haversine proximity, all 4 C sorts in `תחנה`/`קווים` (500 m radius), flat smart deduplication & chip toggling, Top 5 limit, `< 1.5 km` walking-only guarantee, PWA `/sw.js`, `"הנפשה"` toggle & animation modal (`0.5x–4x`). |
 | `test_stage2_live_offline.py` | **8** | `start`/`middle`/`end` cumulative delay physics, safe `libbuscache.so` single-buffer hydration, route history persistence/dedup/cap, Jerusalem bounding-box GPS disruption fallback. |
-| `test_jerusalem_db_and_realtime.py` | **12** | Clock-based GTFS countdown (`16:13` + `freq=15 -> 2'`), Hebrew-to-C normalization, `L1`/`L3`/`L4` formatting, equivalent-line merging & harmonic headway, Hebrew route summary abbreviations, `shapes.txt` Douglas-Peucker slicing, per-token BiDi isolation (`66א / 66`, `42א / 9`), and sibling Light Rail / U-turn backtracking regression. |
+| `test_jerusalem_db_and_realtime.py` | **13** | Clock-based GTFS countdown (`16:13` + `freq=15 -> 2'`), Hebrew-to-C normalization, `L1`/`L3`/`L4` formatting, equivalent-line merging & harmonic headway, Hebrew route summary abbreviations, `shapes.txt` Douglas-Peucker slicing, per-token BiDi isolation (`66א / 66`, `42א / 9`), sibling Light Rail / U-turn backtracking regression, and click-counter Top 10 history + offline status badge. |
 | `main.c` (`sort_lines.exe test`) | **8** | Native Exercise 2 C order & multiset preservation (`is_equal`) checks across all 4 sort modes. |
-| **Total** | **66** | **66 / 66 passing (58 Python + 8 native C)** |
+| **Total** | **67** | **67 / 67 passing (59 Python + 8 native C)** |
 
 ```powershell
 python test_bus_binding.py

@@ -277,6 +277,13 @@ def test_flask_api_endpoints():
     assert 'rel="manifest"' in html_text
     assert 'id="route-c-badge"' not in html_text
     assert 'id="stop-c-badge"' not in html_text
+    assert 'id="c-engine-pill"' not in html_text
+    assert 'id="btn-sort-anim-toggle"' in html_text
+    assert 'title="מנפיש את אלגוריתם המיון"' in html_text
+    assert ">הנפשה<" in html_text
+    assert 'id="sort-anim-modal"' in html_text
+    assert 'id="sort-speed-slider"' in html_text
+    assert 'min="0.5"' in html_text and 'max="4"' in html_text
 
     # PWA Service Worker served from root scope
     sw_resp = client.get("/sw.js")

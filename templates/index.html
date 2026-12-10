@@ -26,11 +26,14 @@
               class="pill pill-source"
               title="מקור נתונים פעיל"
             >זמן אמת</span>
-            <span
-              id="c-engine-pill"
-              class="pill pill-c"
-              title="מוין בשפת C (פתח קונסול לפרטים)"
-            >מנוע C</span>
+            <button
+              id="btn-sort-anim-toggle"
+              class="pill pill-anim anim-off"
+              type="button"
+              title="מנפיש את אלגוריתם המיון"
+              aria-label="מנפיש את אלגוריתם המיון"
+              aria-pressed="false"
+            >הנפשה</button>
           </div>
         </div>
 
@@ -255,6 +258,75 @@
         <button id="micro-toast-close" class="toast-close" type="button" aria-label="סגור">&times;</button>
       </div>
     </main>
+  </div>
+
+  <!-- מודל הנפשת אלגוריתם המיון ב-C (Quick Sort / Bubble Sort) -->
+  <div
+    id="sort-anim-modal"
+    class="sort-modal-overlay hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="sort-modal-title"
+  >
+    <div class="sort-modal-card">
+      <div class="sort-modal-header">
+        <div class="sort-modal-title-group">
+          <h2 id="sort-modal-title">הנפשת מיון ב-C</h2>
+          <span id="sort-modal-algo-badge" class="pill pill-algo" dir="ltr">Quick Sort — C</span>
+          <span id="sort-modal-criterion" class="sort-modal-criterion"></span>
+        </div>
+        <button
+          id="btn-sort-modal-close"
+          class="sort-modal-close"
+          type="button"
+          title="סגור (Esc)"
+          aria-label="סגור"
+        >&times;</button>
+      </div>
+
+      <div class="sort-telemetry-row">
+        <span class="telemetry-chip">השוואות: <strong id="sort-stat-comparisons">0</strong></span>
+        <span class="telemetry-chip">החלפות: <strong id="sort-stat-swaps">0</strong></span>
+        <span class="telemetry-chip">שלב: <strong id="sort-stat-step">0 / 0</strong></span>
+      </div>
+
+      <div class="sort-legend-row" aria-label="מקרא צבעים">
+        <span class="legend-item"><span class="legend-swatch swatch-range"></span>טווח פעיל</span>
+        <span class="legend-item"><span class="legend-swatch swatch-pivot"></span>Pivot</span>
+        <span class="legend-item"><span class="legend-swatch swatch-compare"></span>השוואה</span>
+        <span class="legend-item"><span class="legend-swatch swatch-swap"></span>החלפה (Swap)</span>
+        <span class="legend-item"><span class="legend-swatch swatch-sorted"></span>מוין סופית</span>
+      </div>
+
+      <div id="sort-bars-stage" class="sort-bars-stage" dir="ltr"></div>
+
+      <div id="sort-step-status" class="sort-step-status" role="status" aria-live="polite">
+        מוכן להפעלת ההנפשה...
+      </div>
+
+      <div class="sort-modal-controls">
+        <div class="sort-btn-group">
+          <button id="btn-sort-play" class="btn btn-primary btn-sm" type="button">השהה</button>
+          <button id="btn-sort-prev" class="btn btn-outline btn-sm" type="button" title="צעד אחורה">צעד אחורה</button>
+          <button id="btn-sort-next" class="btn btn-outline btn-sm" type="button" title="צעד קדימה">צעד קדימה</button>
+          <button id="btn-sort-replay" class="btn btn-secondary btn-sm" type="button" title="הפעל מחדש">הפעל מחדש</button>
+        </div>
+
+        <label class="sort-speed-control" for="sort-speed-slider">
+          <span>מהירות:</span>
+          <input
+            id="sort-speed-slider"
+            type="range"
+            min="0.5"
+            max="4"
+            step="0.5"
+            value="1"
+            aria-label="מהירות הנפשה"
+          />
+          <strong id="sort-speed-label" dir="ltr">1x</strong>
+        </label>
+      </div>
+    </div>
   </div>
 
   <script

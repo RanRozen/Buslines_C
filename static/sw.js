@@ -1,8 +1,8 @@
 /* Service Worker for Jerusalem Transit C-Engine PWA (True Offline Mode) */
 
-const APP_SHELL_CACHE = "jlm-transit-shell-v2";
-const TILE_CACHE = "jlm-transit-tiles-v2";
-const API_CACHE = "jlm-transit-api-v2";
+const APP_SHELL_CACHE = "jlm-transit-shell-v3";
+const TILE_CACHE = "jlm-transit-tiles-v3";
+const API_CACHE = "jlm-transit-api-v3";
 const MAX_CACHED_TILES = 200;
 const NETWORK_TIMEOUT_MS = 2500;
 

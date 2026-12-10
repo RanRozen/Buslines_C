@@ -36,7 +36,12 @@ const PRESET_LANDMARKS = [
 
 const LOCAL_HISTORY_STORAGE_KEY = "givat_ram_route_history_v1";
 const LOCAL_ROUTE_PAYLOADS_KEY = "givat_ram_route_payloads_v1";
+const LOCAL_OSRM_WALK_CACHE_KEY = "givat_ram_osrm_walk_cache_v1";
+const OSRM_FOOT_BASE_URL = "https://routing.openstreetmap.de/routed-foot/route/v1/foot";
+const OSRM_TIMEOUT_MS = 2000;
+const MAX_CACHED_WALK_LEGS = 50;
 const MAX_HISTORY_ITEMS = 10;
+const MAX_ANIM_ITEMS = 14;
 const NEARBY_LINES_RADIUS_M = 500;
 const MAX_NEARBY_RADIUS_STOPS = 25;
 
@@ -60,9 +65,12 @@ const state = {
   stopsByNameEn: {},
   nearestStopId: null,
   userLocation: { ...DEFAULT_LOCATION }, // { lat, lon, label }
+  hasCustomUserLocation: false, // True once user acquires GPS or manually pins a location
   customOrigin: null, // { lat, lon, label }
   customDest: null,   // { lat, lon, label }
   mapPickMode: null,  // null | "user_location" | "origin" | "dest"
+  sortAnimEnabled: false, // Top-left "הנפשה" toggle (default OFF / red)
+  drawRouteNonce: 0,
 
   // Tab 1: מסלול
   routeSort: "duration",
@@ -84,6 +92,7 @@ const state = {
   // Tab 3: תחנה
   selectedStopId: "4190",
   stopSort: "duration",
+  lastStopLines: [],
   stopSearchQuery: "",
   viewportFetchTimer: null,
   searchFetchTimer: null,
@@ -110,12 +119,29 @@ const markerLayer = L.layerGroup().addTo(map);
 const stopMarkers = {};
 
 const els = {
-  cEnginePill: document.getElementById("c-engine-pill"),
+  btnSortAnimToggle: document.getElementById("btn-sort-anim-toggle"),
   sourceStatusPill: document.getElementById("source-status-pill"),
   demoModeBar: document.getElementById("demo-mode-bar"),
   offlineSlotBar: document.getElementById("offline-slot-bar"),
   histDaySelect: document.getElementById("hist-day-select"),
   histPeriodSelect: document.getElementById("hist-period-select"),
+
+  // Sort Animation Modal
+  sortAnimModal: document.getElementById("sort-anim-modal"),
+  sortModalAlgoBadge: document.getElementById("sort-modal-algo-badge"),
+  sortModalCriterion: document.getElementById("sort-modal-criterion"),
+  btnSortModalClose: document.getElementById("btn-sort-modal-close"),
+  sortStatComparisons: document.getElementById("sort-stat-comparisons"),
+  sortStatSwaps: document.getElementById("sort-stat-swaps"),
+  sortStatStep: document.getElementById("sort-stat-step"),
+  sortBarsStage: document.getElementById("sort-bars-stage"),
+  sortStepStatus: document.getElementById("sort-step-status"),
+  btnSortPlay: document.getElementById("btn-sort-play"),
+  btnSortPrev: document.getElementById("btn-sort-prev"),
+  btnSortNext: document.getElementById("btn-sort-next"),
+  btnSortReplay: document.getElementById("btn-sort-replay"),
+  sortSpeedSlider: document.getElementById("sort-speed-slider"),
+  sortSpeedLabel: document.getElementById("sort-speed-label"),
 
   btnGps: document.getElementById("btn-gps"),
   btnManualLoc: document.getElementById("btn-manual-loc"),
@@ -187,7 +213,9 @@ function showToast(message, durationMs = 3500) {
 }
 
 function updateCEnginePill(cFunction, details) {
-  els.cEnginePill.title = `פונקציית C אחרונה: ${cFunction}() | ${details}`;
+  // Diagnostics remain logged to console; header pill was replaced by the "הנפשה" toggle.
+  state.lastCFunction = cFunction;
+  state.lastCDetails = details;
 }
 
 /* Modular Jerusalem Bounding-Box GPS Check (no complex accuracy/speed heuristics yet) */
@@ -281,12 +309,23 @@ function reloadActiveTab() {
 
 async function handleGpsDisruptionFallback(lat, lon) {
   setAppDemoMode("offline", true);
-  updateSourceStatusPill({ source: "c_cache_historical", reason: "gps_disruption" });
+  updateConnectionStatusBadge({ source: "c_cache_historical", reason: "gps_disruption" }, true);
+
+  // Preserve the user's already-selected GPS or manual location if they set one earlier
+  if (state.hasCustomUserLocation && state.userLocation) {
+    showToast(
+      `מצב לא מקוון / שיבוש GPS פעיל — נשמר המיקום הנבחר שלך (${state.userLocation.label}).`,
+      4500
+    );
+    reloadActiveTab();
+    return;
+  }
+
   showToast(
     `זוהה שיבוש GPS (${lat.toFixed(4)}, ${lon.toFixed(4)} מחוץ לירושלים). עובר למצב לא מקוון ולמיקום ברירת המחדל (${DEFAULT_LOCATION.label}).`,
     5500
   );
-  await applyUserLocation(DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lon, DEFAULT_LOCATION.label);
+  await applyUserLocation(DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lon, DEFAULT_LOCATION.label, false);
   map.panTo([DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lon]);
 }
 
@@ -823,8 +862,11 @@ function switchMode(mode) {
   }
 }
 
-async function applyUserLocation(lat, lon, label) {
+async function applyUserLocation(lat, lon, label, markAsUserSelected = true) {
   state.userLocation = { lat, lon, label };
+  if (markAsUserSelected) {
+    state.hasCustomUserLocation = true;
+  }
   state.customOrigin = null;
   await fetchStops();
   renderUserMarker();
@@ -1554,6 +1596,8 @@ async function loadStopLines() {
     <div class="stop-walk-meta">הליכה ${walkRefLabel}: ${formatMetersHe(s.user_walk_distance_m)} (כ-${s.user_walk_minutes}\u00A0דק')</div>
   `;
 
+  state.lastStopLines = Array.isArray(data.lines) ? data.lines : [];
+
   if (!data.lines.length) {
     els.stopResults.innerHTML = `<div class="empty-state">לא נמצאו קווים פעילים בתחנה זו.</div>`;
     return;
@@ -1898,8 +1942,109 @@ const ROUTE_LEG_COLORS = [
   "#06B6D4", // Leg 2: Vivid Cyan / Teal
 ];
 
+/* ============================================================================
+ * OSRM Pedestrian Walking Path Fetch + Offline localStorage Cache
+ * ============================================================================ */
+
+function buildWalkCacheKey(ptA, ptB) {
+  if (!Array.isArray(ptA) || !Array.isArray(ptB) || ptA.length < 2 || ptB.length < 2) {
+    return "";
+  }
+  return `${Number(ptA[0]).toFixed(5)},${Number(ptA[1]).toFixed(5)}->${Number(ptB[0]).toFixed(5)},${Number(ptB[1]).toFixed(5)}`;
+}
+
+function readOsrmWalkCache() {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_OSRM_WALK_CACHE_KEY);
+    if (!raw) return { order: [], paths: {} };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || !parsed.paths || !Array.isArray(parsed.order)) {
+      return { order: [], paths: {} };
+    }
+    return parsed;
+  } catch (err) {
+    return { order: [], paths: {} };
+  }
+}
+
+function getCachedOsrmWalkPath(key) {
+  if (!key) return null;
+  const cache = readOsrmWalkCache();
+  const coords = cache.paths[key];
+  return Array.isArray(coords) && coords.length >= 2 ? coords : null;
+}
+
+function saveOsrmWalkPath(key, coords) {
+  if (!key || !Array.isArray(coords) || coords.length < 2) return;
+  try {
+    const cache = readOsrmWalkCache();
+    cache.paths[key] = coords;
+    cache.order = cache.order.filter((k) => k !== key);
+    cache.order.push(key);
+    while (cache.order.length > MAX_CACHED_WALK_LEGS) {
+      const oldest = cache.order.shift();
+      if (oldest) delete cache.paths[oldest];
+    }
+    window.localStorage.setItem(LOCAL_OSRM_WALK_CACHE_KEY, JSON.stringify(cache));
+  } catch (err) {
+    // Ignore storage quota / privacy-mode errors silently
+  }
+}
+
+async function fetchOsrmFootGeometry(ptA, ptB) {
+  const key = buildWalkCacheKey(ptA, ptB);
+  if (!key) return null;
+
+  const cached = getCachedOsrmWalkPath(key);
+  if (cached) return cached;
+
+  if (!navigator.onLine) return null;
+
+  // Skip negligible micro-walks (< ~5 meters)
+  const dLat = Math.abs(Number(ptA[0]) - Number(ptB[0]));
+  const dLon = Math.abs(Number(ptA[1]) - Number(ptB[1]));
+  if (dLat < 0.00004 && dLon < 0.00004) return null;
+
+  const url = `${OSRM_FOOT_BASE_URL}/${Number(ptA[1]).toFixed(6)},${Number(ptA[0]).toFixed(6)};${Number(ptB[1]).toFixed(6)},${Number(ptB[0]).toFixed(6)}?overview=full&geometries=geojson`;
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timerId = controller ? setTimeout(() => controller.abort(), OSRM_TIMEOUT_MS) : null;
+
+  try {
+    const resp = await fetch(url, controller ? { signal: controller.signal } : undefined);
+    if (!resp || !resp.ok) return null;
+    const data = await resp.json();
+    const rawCoords =
+      data &&
+      data.code === "Ok" &&
+      Array.isArray(data.routes) &&
+      data.routes[0] &&
+      data.routes[0].geometry &&
+      Array.isArray(data.routes[0].geometry.coordinates)
+        ? data.routes[0].geometry.coordinates
+        : null;
+
+    if (!rawCoords || rawCoords.length < 2) return null;
+    // OSRM GeoJSON returns [lon, lat]; Leaflet expects [lat, lon]
+    const leafletCoords = rawCoords
+      .filter((p) => Array.isArray(p) && p.length >= 2)
+      .map((p) => [Number(p[1]), Number(p[0])]);
+    if (leafletCoords.length < 2) return null;
+
+    saveOsrmWalkPath(key, leafletCoords);
+    return leafletCoords;
+  } catch (err) {
+    // Silent fallback to straight dashed line on timeout / offline / CORS / network error
+    return null;
+  } finally {
+    if (timerId) clearTimeout(timerId);
+  }
+}
+
 function drawSelectedRoute(route) {
   routeLayer.clearLayers();
+  state.drawRouteNonce += 1;
+  const drawNonce = state.drawRouteNonce;
+
   const bounds = [];
   const routeStops = new Map();
   const hasTransfer = Number(route.transfers || 0) >= 1;
@@ -1946,7 +2091,15 @@ function drawSelectedRoute(route) {
           : leg.label === "Transfer walk"
           ? "הליכת החלפה"
           : "הליכה";
-      L.polyline(polyCoords, {
+      const startPt = polyCoords[0];
+      const endPt = polyCoords[polyCoords.length - 1];
+      const cachedWalkCoords = getCachedOsrmWalkPath(buildWalkCacheKey(startPt, endPt));
+      const initialCoords = cachedWalkCoords || polyCoords;
+      if (cachedWalkCoords) {
+        cachedWalkCoords.forEach((pt) => bounds.push(pt));
+      }
+
+      const walkPoly = L.polyline(initialCoords, {
         pane: "selectedRouteLinePane",
         color: "#111827",
         weight: route.is_walk_only ? 5.5 : 4.5,
@@ -1955,6 +2108,20 @@ function drawSelectedRoute(route) {
       })
         .bindTooltip(`${walkTitle}: ${leg.distance_m} מ' (${leg.duration_min} דק')`)
         .addTo(routeLayer);
+
+      // Fetch real pedestrian sidewalk geometry in parallel without blocking initial render
+      if (!cachedWalkCoords) {
+        fetchOsrmFootGeometry(startPt, endPt).then((pedCoords) => {
+          if (
+            pedCoords &&
+            pedCoords.length >= 2 &&
+            state.drawRouteNonce === drawNonce &&
+            routeLayer.hasLayer(walkPoly)
+          ) {
+            walkPoly.setLatLngs(pedCoords);
+          }
+        });
+      }
     } else if (leg.type === "bus") {
       const legColor = ROUTE_LEG_COLORS[transitLegIdx % ROUTE_LEG_COLORS.length];
       const currentLegNum = transitLegIdx;
@@ -2060,8 +2227,597 @@ function drawSelectedRoute(route) {
 }
 
 /* ============================================================================
+ * Interactive C Sorting Animation Modal (Mirrors sort_bus_lines.c Verbatim)
+ * ============================================================================ */
+
+const SORT_CRITERION_META = {
+  duration: {
+    algo: "quick_sort",
+    algoBadge: "Quick Sort — C",
+    labelHe: "זמן נסיעה (DURATION)",
+    unit: "דק'",
+  },
+  distance: {
+    algo: "quick_sort",
+    algoBadge: "Quick Sort — C",
+    labelHe: "מרחק (DISTANCE)",
+    unit: "מ'",
+  },
+  frequency: {
+    algo: "quick_sort",
+    algoBadge: "Quick Sort — C",
+    labelHe: "תדירות (FREQUENCY)",
+    unit: "דק'",
+  },
+  name: {
+    algo: "bubble_sort",
+    algoBadge: "Bubble Sort — C",
+    labelHe: "שם קו (NAME)",
+    unit: "",
+  },
+};
+
+const sortAnimState = {
+  isOpen: false,
+  isPlaying: false,
+  speed: 1,
+  timerId: null,
+  steps: [],
+  currentIndex: 0,
+  criterion: "duration",
+  algo: "quick_sort",
+  maxVal: 1,
+  minVal: 0,
+};
+
+function cStrcmp(a, b) {
+  const s1 = String(a ?? "");
+  const s2 = String(b ?? "");
+  const len = Math.min(s1.length, s2.length);
+  for (let idx = 0; idx < len; idx += 1) {
+    const diff = s1.charCodeAt(idx) - s2.charCodeAt(idx);
+    if (diff !== 0) return diff;
+  }
+  return s1.length - s2.length;
+}
+
+function cleanAnimLabel(raw) {
+  return String(raw ?? "")
+    .replace(/[\u2066\u2069]/g, "")
+    .trim();
+}
+
+function recordQuickSortSteps(initialItems, unitLabel) {
+  const arr = initialItems.map((it) => ({ ...it }));
+  const n = arr.length;
+  const steps = [];
+  const finalized = new Set();
+  let comparisons = 0;
+  let swaps = 0;
+
+  function pushStep(opts) {
+    steps.push({
+      items: arr.map((it) => ({ ...it })),
+      range: opts.range || null,
+      pivot: typeof opts.pivot === "number" ? opts.pivot : -1,
+      iPtr: typeof opts.iPtr === "number" ? opts.iPtr : -1,
+      jPtr: typeof opts.jPtr === "number" ? opts.jPtr : -1,
+      lastPtr: -1,
+      compare: opts.compare || [],
+      swap: opts.swap || [],
+      sorted: Array.from(finalized),
+      comparisons,
+      swaps,
+      message: opts.message,
+    });
+  }
+
+  pushStep({
+    range: [0, n - 1],
+    message: `מתחיל bus_quick_sort על ${n} פריטים (טווח אינדקסים 0..${n - 1}).`,
+  });
+
+  function partition(start, end) {
+    const pivotIdx = end;
+    const pivotItem = arr[pivotIdx];
+    let i = start;
+
+    pushStep({
+      range: [start, end],
+      pivot: pivotIdx,
+      iPtr: i,
+      message: `חלוקה (partition) על טווח [${start}..${end}]: ציר (pivot) = ${pivotItem.label} (${pivotItem.val} ${unitLabel}), מצביע i = ${i}.`,
+    });
+
+    for (let j = start; j < pivotIdx; j += 1) {
+      comparisons += 1;
+      const curItem = arr[j];
+      const isSmaller = curItem.val < pivotItem.val;
+      pushStep({
+        range: [start, end],
+        pivot: pivotIdx,
+        iPtr: i,
+        jPtr: j,
+        compare: [j, pivotIdx],
+        message: isSmaller
+          ? `השוואה: ${curItem.label} (${curItem.val}) < ציר ${pivotItem.label} (${pivotItem.val}) — יוחלף אל מיקום i=${i}.`
+          : `השוואה: ${curItem.label} (${curItem.val}) >= ציר ${pivotItem.label} (${pivotItem.val}) — נשאר בצד ימין.`,
+      });
+
+      if (isSmaller) {
+        if (i !== j) {
+          const tmp = arr[i];
+          arr[i] = arr[j];
+          arr[j] = tmp;
+          swaps += 1;
+          pushStep({
+            range: [start, end],
+            pivot: pivotIdx,
+            iPtr: i,
+            jPtr: j,
+            swap: [i, j],
+            message: `החלפה (swap): ${arr[i].label} ↔ ${arr[j].label} באינדקסים (${i}, ${j}), ולאחר מכן i++.`,
+          });
+        }
+        i += 1;
+      }
+    }
+
+    if (i !== pivotIdx) {
+      const tmp = arr[i];
+      arr[i] = arr[pivotIdx];
+      arr[pivotIdx] = tmp;
+      swaps += 1;
+      pushStep({
+        range: [start, end],
+        pivot: i,
+        iPtr: i,
+        swap: [i, pivotIdx],
+        message: `מיקום הציר (pivot): החלפת ${arr[i].label} למקומו הסופי באינדקס ${i}.`,
+      });
+    }
+
+    finalized.add(i);
+    pushStep({
+      range: [start, end],
+      pivot: i,
+      message: `הציר ${arr[i].label} (${arr[i].val} ${unitLabel}) קובע במקומו הסופי באינדקס ${i}.`,
+    });
+
+    return i;
+  }
+
+  function quickSortRec(start, end) {
+    if (start >= end) {
+      if (start === end && start >= 0 && start < n) {
+        finalized.add(start);
+      }
+      return;
+    }
+    const p = partition(start, end);
+    if (p > start) {
+      quickSortRec(start, p - 1);
+    }
+    if (p < end) {
+      quickSortRec(p + 1, end);
+    }
+  }
+
+  quickSortRec(0, n - 1);
+  for (let idx = 0; idx < n; idx += 1) finalized.add(idx);
+  pushStep({
+    message: `המיון הסתיים! bus_quick_sort השלים ${comparisons} השוואות ו-${swaps} החלפות.`,
+  });
+
+  return steps;
+}
+
+function recordBubbleSortSteps(initialItems) {
+  const arr = initialItems.map((it) => ({ ...it }));
+  const n = arr.length;
+  const steps = [];
+  const finalized = new Set();
+  let comparisons = 0;
+  let swaps = 0;
+
+  function pushStep(opts) {
+    steps.push({
+      items: arr.map((it) => ({ ...it })),
+      range: opts.range || null,
+      pivot: -1,
+      iPtr: -1,
+      jPtr: typeof opts.jPtr === "number" ? opts.jPtr : -1,
+      lastPtr: typeof opts.lastPtr === "number" ? opts.lastPtr : -1,
+      compare: opts.compare || [],
+      swap: opts.swap || [],
+      sorted: Array.from(finalized),
+      comparisons,
+      swaps,
+      message: opts.message,
+    });
+  }
+
+  pushStep({
+    range: [0, n - 1],
+    lastPtr: n - 1,
+    message: `מתחיל bus_bubble_sort על ${n} קווים לפי strcmp(ptr->name, (ptr+1)->name).`,
+  });
+
+  for (let last = n - 1; last > 0; last -= 1) {
+    for (let ptr = 0; ptr < last; ptr += 1) {
+      comparisons += 1;
+      const left = arr[ptr];
+      const right = arr[ptr + 1];
+      const needsSwap = cStrcmp(left.sortKey, right.sortKey) > 0;
+
+      pushStep({
+        range: [0, last],
+        jPtr: ptr,
+        lastPtr: last,
+        compare: [ptr, ptr + 1],
+        message: needsSwap
+          ? `השוואה: strcmp("${left.sortKey}", "${right.sortKey}") > 0 — נדרשת החלפה.`
+          : `השוואה: strcmp("${left.sortKey}", "${right.sortKey}") <= 0 — הסדר תקין.`,
+      });
+
+      if (needsSwap) {
+        arr[ptr] = right;
+        arr[ptr + 1] = left;
+        swaps += 1;
+        pushStep({
+          range: [0, last],
+          jPtr: ptr,
+          lastPtr: last,
+          swap: [ptr, ptr + 1],
+          message: `החלפה (swap): ${arr[ptr].label} ↔ ${arr[ptr + 1].label} באינדקסים (${ptr}, ${ptr + 1}).`,
+        });
+      }
+    }
+    finalized.add(last);
+    pushStep({
+      range: [0, last - 1],
+      lastPtr: last - 1,
+      message: `סוף מעבר: הקו ${arr[last].label} התמקם סופית באינדקס ${last}.`,
+    });
+  }
+
+  for (let idx = 0; idx < n; idx += 1) finalized.add(idx);
+  pushStep({
+    message: `המיון הסתיים! bus_bubble_sort השלים ${comparisons} השוואות ו-${swaps} החלפות.`,
+  });
+
+  return steps;
+}
+
+function buildAnimationItemsForTab(tabMode, criterion) {
+  let rawItems = [];
+
+  if (tabMode === "route") {
+    const routes = Array.isArray(state.lastRoutes) ? state.lastRoutes.slice(0, MAX_ANIM_ITEMS) : [];
+    rawItems = routes.map((r, idx) => {
+      const label = r.is_walk_only
+        ? "הליכה"
+        : cleanAnimLabel((r.lines || []).join("→")) || `מסלול ${idx + 1}`;
+      let val = Number(r.total_duration_min || 0);
+      let displayVal = `${val} דק'`;
+      if (criterion === "distance") {
+        val = Number(r.total_walk_distance_m || 0);
+        displayVal = `${val} מ'`;
+      } else if (criterion === "frequency") {
+        val = Number(r.bottleneck_frequency_min || 0);
+        displayVal = `${val} דק'`;
+      }
+      return {
+        label,
+        sortKey: label.toLowerCase(),
+        val,
+        displayVal,
+      };
+    });
+  } else if (tabMode === "nearby") {
+    let sourceLines = [];
+    if (state.nearbyView === "flat") {
+      sourceLines = Array.isArray(state.nearbyFlatLines) ? state.nearbyFlatLines : [];
+    } else {
+      const activeGroups = (state.nearbyGroups || []).filter(
+        (g) => state.nearbyEnabledStops[g.stop.stop_id] !== false
+      );
+      const expandedWithLines = activeGroups.find(
+        (g) => !state.nearbyCollapsedStops[g.stop.stop_id] && Array.isArray(g.lines) && g.lines.length >= 2
+      );
+      const anyWithLines = activeGroups.find((g) => Array.isArray(g.lines) && g.lines.length >= 2);
+      const chosenGroup = expandedWithLines || anyWithLines;
+      if (chosenGroup) {
+        sourceLines = chosenGroup.lines.map((ln) => ({
+          ...ln,
+          stop_walk_distance_m: chosenGroup.stop.user_walk_distance_m,
+        }));
+      } else {
+        sourceLines = Array.isArray(state.nearbyFlatLines) ? state.nearbyFlatLines : [];
+      }
+    }
+
+    rawItems = sourceLines.slice(0, MAX_ANIM_ITEMS).map((ln) => {
+      const label = cleanAnimLabel(ln.display_name || ln.name);
+      const sortKey = String(ln.name || label).toLowerCase();
+      let val = Number(ln.duration || 0);
+      let displayVal = `${val} דק'`;
+      if (criterion === "distance") {
+        val = Number(
+          typeof ln.stop_walk_distance_m === "number" && state.nearbyView === "flat"
+            ? ln.stop_walk_distance_m
+            : ln.distance ?? ln.stop_walk_distance_m ?? 0
+        );
+        displayVal = `${val} מ'`;
+      } else if (criterion === "frequency") {
+        val = Number(ln.frequency || 0);
+        displayVal = `${val} דק'`;
+      } else if (criterion === "name") {
+        displayVal = label;
+      }
+      return { label, sortKey, val, displayVal };
+    });
+  } else if (tabMode === "stop") {
+    const stopLines = Array.isArray(state.lastStopLines)
+      ? state.lastStopLines.slice(0, MAX_ANIM_ITEMS)
+      : [];
+    rawItems = stopLines.map((ln) => {
+      const label = cleanAnimLabel(ln.display_name || ln.name);
+      const sortKey = String(ln.name || label).toLowerCase();
+      let val = Number(ln.duration || 0);
+      let displayVal = `${val} דק'`;
+      if (criterion === "distance") {
+        val = Number(ln.distance || 0);
+        displayVal = `${val} מ'`;
+      } else if (criterion === "frequency") {
+        val = Number(ln.frequency || 0);
+        displayVal = `${val} דק'`;
+      } else if (criterion === "name") {
+        displayVal = label;
+      }
+      return { label, sortKey, val, displayVal };
+    });
+  }
+
+  // Assign lexicographical rank heights for Bubble Sort (NAME) so bar heights clearly reflect ASCII order
+  if (criterion === "name" && rawItems.length > 0) {
+    const uniqueKeys = Array.from(new Set(rawItems.map((it) => it.sortKey))).sort(cStrcmp);
+    const rankMap = new Map(uniqueKeys.map((k, idx) => [k, idx + 1]));
+    rawItems.forEach((it) => {
+      it.val = rankMap.get(it.sortKey) || 1;
+    });
+  }
+
+  return rawItems;
+}
+
+function updateSortPlayButtonUi() {
+  if (!els.btnSortPlay) return;
+  els.btnSortPlay.textContent = sortAnimState.isPlaying ? "השהה" : "נגן";
+}
+
+function stopSortPlaybackTimer() {
+  if (sortAnimState.timerId) {
+    clearInterval(sortAnimState.timerId);
+    sortAnimState.timerId = null;
+  }
+  sortAnimState.isPlaying = false;
+  updateSortPlayButtonUi();
+}
+
+function startSortPlaybackTimer() {
+  stopSortPlaybackTimer();
+  if (!sortAnimState.isOpen || !sortAnimState.steps.length) return;
+  if (sortAnimState.currentIndex >= sortAnimState.steps.length - 1) {
+    sortAnimState.currentIndex = 0;
+    renderSortAnimationStep();
+  }
+  sortAnimState.isPlaying = true;
+  updateSortPlayButtonUi();
+
+  const delayMs = Math.max(120, Math.round(700 / sortAnimState.speed));
+  sortAnimState.timerId = setInterval(() => {
+    if (sortAnimState.currentIndex < sortAnimState.steps.length - 1) {
+      sortAnimState.currentIndex += 1;
+      renderSortAnimationStep();
+    } else {
+      stopSortPlaybackTimer();
+    }
+  }, delayMs);
+}
+
+function renderSortAnimationStep() {
+  if (!els.sortBarsStage || !sortAnimState.steps.length) return;
+  const step = sortAnimState.steps[sortAnimState.currentIndex];
+  const totalSteps = sortAnimState.steps.length;
+
+  if (els.sortStatComparisons) els.sortStatComparisons.textContent = String(step.comparisons);
+  if (els.sortStatSwaps) els.sortStatSwaps.textContent = String(step.swaps);
+  if (els.sortStatStep) {
+    els.sortStatStep.textContent = `${sortAnimState.currentIndex + 1} / ${totalSteps}`;
+  }
+  if (els.sortStepStatus) {
+    els.sortStepStatus.textContent = step.message;
+  }
+
+  const compareSet = new Set(step.compare || []);
+  const swapSet = new Set(step.swap || []);
+  const sortedSet = new Set(step.sorted || []);
+  const span = Math.max(1, sortAnimState.maxVal - sortAnimState.minVal);
+
+  els.sortBarsStage.innerHTML = step.items
+    .map((item, idx) => {
+      const classes = ["sort-bar-col"];
+      if (step.range && idx >= step.range[0] && idx <= step.range[1]) {
+        classes.push("bar-in-range");
+      }
+      if (sortedSet.has(idx)) classes.push("bar-sorted");
+      if (idx === step.pivot) classes.push("bar-pivot");
+      if (compareSet.has(idx)) classes.push("bar-compare");
+      if (swapSet.has(idx)) classes.push("bar-swap");
+
+      const ratio =
+        sortAnimState.maxVal === sortAnimState.minVal
+          ? 0.65
+          : (item.val - sortAnimState.minVal) / span;
+      const heightPct = Math.round(22 + ratio * 78);
+
+      const ptrTags = [];
+      if (idx === step.pivot) ptrTags.push(`<span class="ptr-tag ptr-pivot">pivot</span>`);
+      if (idx === step.iPtr) ptrTags.push(`<span class="ptr-tag ptr-i">i</span>`);
+      if (idx === step.jPtr) {
+        ptrTags.push(
+          `<span class="ptr-tag ptr-j">${sortAnimState.algo === "bubble_sort" ? "ptr" : "j"}</span>`
+        );
+      }
+      if (sortAnimState.algo === "bubble_sort" && idx === step.jPtr + 1 && step.jPtr >= 0) {
+        ptrTags.push(`<span class="ptr-tag ptr-j">ptr+1</span>`);
+      }
+      if (idx === step.lastPtr) ptrTags.push(`<span class="ptr-tag ptr-last">last</span>`);
+
+      return `
+        <div class="${classes.join(" ")}">
+          <div class="sort-bar-val">${escapeHtml(item.displayVal)}</div>
+          <div class="sort-bar-track">
+            <div class="sort-bar-fill" style="height: ${heightPct}%;"></div>
+          </div>
+          <div class="sort-bar-label" title="${escapeHtml(item.label)}">${escapeHtml(item.label)}</div>
+          <div class="sort-bar-ptrs">${ptrTags.join("")}</div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function openSortAnimationModal(tabMode, criterion) {
+  if (!els.sortAnimModal) return;
+  const items = buildAnimationItemsForTab(tabMode, criterion);
+  if (items.length < 2) {
+    showToast("אין מספיק פריטים להנפשת מיון (נדרשים לפחות 2 פריטים).", 2800);
+    return;
+  }
+
+  const meta = SORT_CRITERION_META[criterion] || SORT_CRITERION_META.duration;
+  const steps =
+    meta.algo === "bubble_sort"
+      ? recordBubbleSortSteps(items)
+      : recordQuickSortSteps(items, meta.unit);
+
+  const vals = items.map((it) => it.val);
+  sortAnimState.criterion = criterion;
+  sortAnimState.algo = meta.algo;
+  sortAnimState.steps = steps;
+  sortAnimState.currentIndex = 0;
+  sortAnimState.minVal = Math.min(...vals);
+  sortAnimState.maxVal = Math.max(...vals);
+  sortAnimState.isOpen = true;
+
+  if (els.sortModalAlgoBadge) els.sortModalAlgoBadge.textContent = meta.algoBadge;
+  if (els.sortModalCriterion) els.sortModalCriterion.textContent = `מיון לפי ${meta.labelHe}`;
+
+  els.sortAnimModal.classList.remove("hidden");
+  renderSortAnimationStep();
+  startSortPlaybackTimer();
+}
+
+function closeSortAnimationModal() {
+  stopSortPlaybackTimer();
+  sortAnimState.isOpen = false;
+  if (els.sortAnimModal) {
+    els.sortAnimModal.classList.add("hidden");
+  }
+}
+
+function updateSortAnimToggleUi() {
+  if (!els.btnSortAnimToggle) return;
+  els.btnSortAnimToggle.classList.toggle("anim-on", state.sortAnimEnabled);
+  els.btnSortAnimToggle.classList.toggle("anim-off", !state.sortAnimEnabled);
+  els.btnSortAnimToggle.setAttribute("aria-pressed", String(state.sortAnimEnabled));
+  // Fixed label text: NEVER changes between ON and OFF
+  els.btnSortAnimToggle.textContent = "הנפשה";
+}
+
+/* ============================================================================
  * Event Wiring
  * ============================================================================ */
+
+if (els.btnSortAnimToggle) {
+  updateSortAnimToggleUi();
+  els.btnSortAnimToggle.addEventListener("click", () => {
+    state.sortAnimEnabled = !state.sortAnimEnabled;
+    updateSortAnimToggleUi();
+  });
+}
+
+if (els.btnSortModalClose) {
+  els.btnSortModalClose.addEventListener("click", closeSortAnimationModal);
+}
+
+if (els.sortAnimModal) {
+  els.sortAnimModal.addEventListener("click", (evt) => {
+    if (evt.target === els.sortAnimModal) {
+      closeSortAnimationModal();
+    }
+  });
+}
+
+document.addEventListener("keydown", (evt) => {
+  if (evt.key === "Escape" && sortAnimState.isOpen) {
+    closeSortAnimationModal();
+  }
+});
+
+if (els.btnSortPlay) {
+  els.btnSortPlay.addEventListener("click", () => {
+    if (sortAnimState.isPlaying) {
+      stopSortPlaybackTimer();
+    } else {
+      startSortPlaybackTimer();
+    }
+  });
+}
+
+if (els.btnSortPrev) {
+  els.btnSortPrev.addEventListener("click", () => {
+    stopSortPlaybackTimer();
+    if (sortAnimState.currentIndex > 0) {
+      sortAnimState.currentIndex -= 1;
+      renderSortAnimationStep();
+    }
+  });
+}
+
+if (els.btnSortNext) {
+  els.btnSortNext.addEventListener("click", () => {
+    stopSortPlaybackTimer();
+    if (sortAnimState.currentIndex < sortAnimState.steps.length - 1) {
+      sortAnimState.currentIndex += 1;
+      renderSortAnimationStep();
+    }
+  });
+}
+
+if (els.btnSortReplay) {
+  els.btnSortReplay.addEventListener("click", () => {
+    sortAnimState.currentIndex = 0;
+    renderSortAnimationStep();
+    startSortPlaybackTimer();
+  });
+}
+
+if (els.sortSpeedSlider) {
+  els.sortSpeedSlider.addEventListener("input", () => {
+    const rawSpeed = Number(els.sortSpeedSlider.value);
+    const clampedSpeed = Math.min(4, Math.max(0.5, Number.isFinite(rawSpeed) ? rawSpeed : 1));
+    sortAnimState.speed = clampedSpeed;
+    if (els.sortSpeedLabel) {
+      els.sortSpeedLabel.textContent = `${clampedSpeed}x`;
+    }
+    if (sortAnimState.isPlaying) {
+      startSortPlaybackTimer();
+    }
+  });
+}
 
 els.microToastClose.addEventListener("click", () => {
   els.microToast.classList.add("hidden");
@@ -2101,7 +2857,11 @@ els.routeSortBar.querySelectorAll(".sort-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     els.routeSortBar.querySelectorAll(".sort-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
-    state.routeSort = btn.getAttribute("data-sort");
+    const criterion = btn.getAttribute("data-sort");
+    state.routeSort = criterion;
+    if (state.sortAnimEnabled) {
+      openSortAnimationModal("route", criterion);
+    }
     loadRoutes();
   });
 });
@@ -2127,7 +2887,11 @@ els.nearbySortBar.querySelectorAll(".sort-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     els.nearbySortBar.querySelectorAll(".sort-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
-    state.nearbySort = btn.getAttribute("data-sort");
+    const criterion = btn.getAttribute("data-sort");
+    state.nearbySort = criterion;
+    if (state.sortAnimEnabled) {
+      openSortAnimationModal("nearby", criterion);
+    }
     loadNearbyGroupedLines(true);
   });
 });
@@ -2178,7 +2942,11 @@ els.stopSortBar.querySelectorAll(".sort-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     els.stopSortBar.querySelectorAll(".sort-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
-    state.stopSort = btn.getAttribute("data-sort");
+    const criterion = btn.getAttribute("data-sort");
+    state.stopSort = criterion;
+    if (state.sortAnimEnabled) {
+      openSortAnimationModal("stop", criterion);
+    }
     loadStopLines();
   });
 });
