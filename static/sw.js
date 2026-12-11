@@ -1,8 +1,8 @@
 /* Service Worker for Derech HaBira (Jerusalem Transit C-Engine PWA — True Offline Mode) */
 
-const APP_SHELL_CACHE = "jlm-transit-shell-v5";
-const TILE_CACHE = "jlm-transit-tiles-v5";
-const API_CACHE = "jlm-transit-api-v5";
+const APP_SHELL_CACHE = "jlm-transit-shell-v6";
+const TILE_CACHE = "jlm-transit-tiles-v6";
+const API_CACHE = "jlm-transit-api-v6";
 const MAX_CACHED_TILES = 200;
 const NETWORK_TIMEOUT_MS = 2500;
 

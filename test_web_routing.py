@@ -292,6 +292,7 @@ def test_flask_api_endpoints():
     assert 'title="הדרכה קצרה"' in html_text
     assert 'id="guided-tour-root"' in html_text
     assert 'id="guided-tour-card"' in html_text
+    assert ">1 / 6<" in html_text
     assert ">דילוג<" in html_text and ">הקודם<" in html_text and ">הבא<" in html_text
 
     # Favicon & PWA manifest branding (official Jerusalem_emblem.svg)
@@ -313,7 +314,7 @@ def test_flask_api_endpoints():
     assert "no-cache" in (sw_resp.headers.get("Cache-Control") or "")
     sw_text = sw_resp.data.decode("utf-8")
     assert "/static/Jerusalem_emblem.svg" in sw_text
-    assert "jlm-transit-shell-v5" in sw_text
+    assert "jlm-transit-shell-v6" in sw_text
 
     # Stops proximity (C-sorted ascending by distance to user)
     stop_1699 = PROVIDER.get_stop("1699")

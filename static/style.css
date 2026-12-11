@@ -1716,6 +1716,12 @@ select:focus {
   display: none;
 }
 
+.tour-secondary-highlight {
+  position: relative;
+  z-index: 2503;
+  box-shadow: 0 0 0 3px #facc15, 0 0 14px rgba(250, 204, 21, 0.75);
+}
+
 .tour-card {
   position: fixed;
   z-index: 2502;

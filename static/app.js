@@ -593,11 +593,16 @@ function resolvePointCoordsForHistory(point, fallbackPoint) {
       stop_id: String(point.stopId),
     };
   }
+  const lat = Number((point && point.lat) ?? (fallbackPoint && fallbackPoint.lat) ?? DEFAULT_LOCATION.lat);
+  const lon = Number((point && point.lon) ?? (fallbackPoint && fallbackPoint.lon) ?? DEFAULT_LOCATION.lon);
+  const stopId = (point && point.stop_id) || null;
+  const rawLabel = String((point && point.label) || (fallbackPoint && fallbackPoint.label) || "");
+  const cleanLabel = formatHistoryPointLabelText({ lat, lon, stop_id: stopId, label: rawLabel });
   return {
-    lat: Number((point && point.lat) ?? (fallbackPoint && fallbackPoint.lat) ?? DEFAULT_LOCATION.lat),
-    lon: Number((point && point.lon) ?? (fallbackPoint && fallbackPoint.lon) ?? DEFAULT_LOCATION.lon),
-    label: String((point && point.label) || (fallbackPoint && fallbackPoint.label) || "נקודה"),
-    stop_id: (point && point.stop_id) || null,
+    lat,
+    lon,
+    label: cleanLabel,
+    stop_id: stopId,
   };
 }
 
@@ -802,11 +807,21 @@ function findNearestAreaWithDist(lat, lon) {
   return best ? { area: best, distM: bestDist } : null;
 }
 
+function stripRawCoordinates(text) {
+  if (!text) return "";
+  return String(text)
+    .replace(/\s*\(?\s*-?\d{1,3}\.\d{2,}\s*,\s*-?\d{1,3}\.\d{2,}\s*\)?/g, "")
+    .replace(/^\s*(?:מיקום ליד|נקודה ליד)\s*$/g, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^[\s,:\-–—]+|[\s,:\-–—]+$/g, "")
+    .trim();
+}
+
 function resolveNearbyGeneralLabel(lat, lon) {
   const numLat = Number(lat);
   const numLon = Number(lon);
   if (!Number.isFinite(numLat) || !Number.isFinite(numLon)) {
-    return "מיקום במפה";
+    return "אזור ירושלים";
   }
 
   const nearStop = findNearestStopWithDist(numLat, numLon);
@@ -819,52 +834,50 @@ function resolveNearbyGeneralLabel(lat, lon) {
   }
 
   const nearArea = findNearestAreaWithDist(numLat, numLon);
-  if (nearArea && nearArea.distM <= NEARBY_AREA_RADIUS_M) {
-    return `אזור ${nearArea.area.label} (${numLat.toFixed(4)}, ${numLon.toFixed(4)})`;
+  if (nearArea && nearArea.distM <= Math.max(NEARBY_AREA_RADIUS_M, 1500)) {
+    return `אזור ${nearArea.area.label}`;
   }
 
-  return `מיקום ליד (${numLat.toFixed(4)}, ${numLon.toFixed(4)})`;
+  if (nearStop) {
+    const fallbackStop = getShortStopNameHe(nearStop.stop) || getStopNameHe(nearStop.stop);
+    return `אזור ${fallbackStop}`;
+  }
+  if (nearArea) {
+    return `אזור ${nearArea.area.label}`;
+  }
+  return "אזור ירושלים";
 }
 
-function formatHistoryPointLabelHtml(point) {
-  if (!point) return "נקודה";
+function formatHistoryPointLabelText(point) {
+  if (!point) return "אזור ירושלים";
   if (point.stop_id) {
     const st = state.stopsById[point.stop_id];
-    const name = st ? getStopNameHe(st) : localizePlaceName(point.label, point.stop_id);
-    return escapeHtml(name || `תחנה ${point.stop_id}`);
+    const name = st ? getStopNameHe(st) : stripRawCoordinates(localizePlaceName(point.label, point.stop_id));
+    return name || `תחנה ${point.stop_id}`;
   }
 
   const lat = Number(point.lat);
   const lon = Number(point.lon);
-  const rawLabel = String(point.label || "").trim();
-  const isGenericPin = GENERIC_PIN_LABELS.has(rawLabel);
+  const cleanedRaw = stripRawCoordinates(point.label);
+  const isGenericPin = !cleanedRaw || GENERIC_PIN_LABELS.has(cleanedRaw);
 
   if (Number.isFinite(lat) && Number.isFinite(lon)) {
-    const nearStop = findNearestStopWithDist(lat, lon);
-    if (nearStop && nearStop.distM <= HISTORY_STOP_SNAP_METERS && isGenericPin) {
-      return escapeHtml(getStopNameHe(nearStop.stop));
-    }
     if (isGenericPin) {
-      if (nearStop && nearStop.distM <= NEARBY_GENERAL_LABEL_RADIUS_M) {
-        const shortStop = getShortStopNameHe(nearStop.stop) || getStopNameHe(nearStop.stop);
-        return escapeHtml(`ליד ${shortStop}`);
-      }
-      const nearArea = findNearestAreaWithDist(lat, lon);
-      if (nearArea && nearArea.distM <= NEARBY_AREA_RADIUS_M) {
-        return `${escapeHtml(`אזור ${nearArea.area.label}`)} <bdi dir="ltr" class="history-coords">(${lat.toFixed(4)}, ${lon.toFixed(4)})</bdi>`;
-      }
-      return `מיקום ליד <bdi dir="ltr" class="history-coords">(${lat.toFixed(4)}, ${lon.toFixed(4)})</bdi>`;
+      return resolveNearbyGeneralLabel(lat, lon);
     }
+    const localized = stripRawCoordinates(localizePlaceName(cleanedRaw, point.stop_id, { lat, lon }));
+    if (localized && !GENERIC_PIN_LABELS.has(localized)) {
+      return localized;
+    }
+    return resolveNearbyGeneralLabel(lat, lon);
   }
 
-  const localized = localizePlaceName(rawLabel, point.stop_id, Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null);
-  if (localized && !GENERIC_PIN_LABELS.has(localized)) {
-    return escapeHtml(localized);
-  }
-  if (Number.isFinite(lat) && Number.isFinite(lon)) {
-    return `מיקום ליד <bdi dir="ltr" class="history-coords">(${lat.toFixed(4)}, ${lon.toFixed(4)})</bdi>`;
-  }
-  return "נקודה";
+  const localized = stripRawCoordinates(localizePlaceName(cleanedRaw, point.stop_id));
+  return localized && !GENERIC_PIN_LABELS.has(localized) ? localized : "אזור ירושלים";
+}
+
+function formatHistoryPointLabelHtml(point) {
+  return escapeHtml(formatHistoryPointLabelText(point));
 }
 
 function removeHistoryEntry(pairKey) {
@@ -3387,7 +3400,7 @@ map.on("click", async (evt) => {
 });
 
 /* ============================================================================
- * Zero-Dependency First-Visit Interactive Guided Tour (4 Panel Steps)
+ * Zero-Dependency First-Visit Interactive Guided Tour (6 Panel Steps)
  * ============================================================================ */
 
 const GUIDED_TOUR_STEPS = [
@@ -3397,12 +3410,24 @@ const GUIDED_TOUR_STEPS = [
     body: "שלוש תצוגות עיקריות: \"מסלול\" לתכנון נסיעה מלא ממוצא ליעד על המפה, \"קווים\" להצגת כל התחנות והקווים ברדיוס 500 מ' מהמיקום שבחרת, ו\"תחנה\" לבדיקת כל הקווים והזמנים בתחנה בודדת.",
   },
   {
+    getTarget: () => els.demoModeBar,
+    getSecondaryHighlight: () => els.sourceStatusPill,
+    title: "זמן אמת / לא מקוון והסמן העליון",
+    body: "מכאן עוברים בין \"זמן אמת\" לבין \"לא מקוון / שיבוש GPS\" (הפועל על מטמון C מקומי). שים לב לסמן המצב בראש הכותרת: ירוק מציין מצב זמן אמת לפי לו\"ז GTFS, ואדום מציין מצב לא מקוון — והוא מתעדכן אוטומטית אם החיבור לאינטרנט מתנתק.",
+  },
+  {
+    revealOfflineSlotBar: true,
+    getTarget: () => els.offlineSlotBar,
+    title: "פרופיל היסטורי (יום ושעה ללא אינטרנט)",
+    body: "מה הבחירה מייצגת: בחירת יום בשבוע (ראשון–שישי) וחלון זמן (בוקר / צהריים / ערב) כפרופיל תנועה היסטורי, לחישוב זמני נסיעה ותדירויות מותאמות גם בלי אינטרנט. איך זה נראה תחת כל קו: מתחת לכל כרטיס קו או מסלול מוצגים התדירות (כל X דק'), זמן הנסיעה המעודכן ותגית ההיסטוריה המותאמת לפרופיל שבחרת.",
+  },
+  {
     ensureMode: "route",
     getTarget: () =>
       document.getElementById("route-history-wrap") ||
       document.getElementById("panel-route"),
     title: "תכנון מסלול, מפה והיסטוריה ל-Offline",
-    body: "לחיצה על כל כרטיס מסלול מציגה אותו על המפה ושומרת את כל אפשרויות הנסיעה שלו ב\"היסטוריית מסלולים\" (Top 10 לפי מספר לחיצות) — כך שתוכל לפתוח אותם מיידית גם במצב \"לא מקוון / שיבוש GPS\".",
+    body: "לחיצה על כל כרטיס מסלול מציגה אותו על המפה ושומרת את כל אפשרויות הנסיעה שלו ב\"היסטוריית מסלולים\" (Top 10 לפי מספר לחיצות, עם אפשרות הסרה לכל פריט) — כך שתוכל לפתוח אותם מיידית גם במצב \"לא מקוון / שיבוש GPS\".",
   },
   {
     getTarget: () => {
@@ -3423,7 +3448,22 @@ const GUIDED_TOUR_STEPS = [
 const tourState = {
   isOpen: false,
   stepIndex: 0,
+  tempRevealedSlotBar: false,
+  secondaryHighlightEl: null,
 };
+
+function cleanupTourTemporaryState() {
+  if (tourState.tempRevealedSlotBar && els.offlineSlotBar) {
+    if (state.appMode !== "offline") {
+      els.offlineSlotBar.classList.add("hidden");
+    }
+    tourState.tempRevealedSlotBar = false;
+  }
+  if (tourState.secondaryHighlightEl) {
+    tourState.secondaryHighlightEl.classList.remove("tour-secondary-highlight");
+    tourState.secondaryHighlightEl = null;
+  }
+}
 
 function hasSeenGuidedTour() {
   try {
@@ -3510,8 +3550,23 @@ function renderGuidedTourStep() {
   const step = GUIDED_TOUR_STEPS[tourState.stepIndex];
   if (!step) return;
 
+  cleanupTourTemporaryState();
+
   if (step.ensureMode && state.mode !== step.ensureMode) {
     switchMode(step.ensureMode);
+  }
+
+  if (step.revealOfflineSlotBar && els.offlineSlotBar && els.offlineSlotBar.classList.contains("hidden")) {
+    els.offlineSlotBar.classList.remove("hidden");
+    tourState.tempRevealedSlotBar = true;
+  }
+
+  if (typeof step.getSecondaryHighlight === "function") {
+    const secEl = step.getSecondaryHighlight();
+    if (secEl) {
+      secEl.classList.add("tour-secondary-highlight");
+      tourState.secondaryHighlightEl = secEl;
+    }
   }
 
   const total = GUIDED_TOUR_STEPS.length;
@@ -3550,6 +3605,7 @@ function startGuidedTour(stepIdx = 0) {
 }
 
 function closeGuidedTour() {
+  cleanupTourTemporaryState();
   tourState.isOpen = false;
   markGuidedTourSeen();
   if (els.guidedTourRoot) {
