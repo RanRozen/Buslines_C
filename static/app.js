@@ -36,6 +36,7 @@ const PRESET_LANDMARKS = [
 
 const LOCAL_HISTORY_STORAGE_KEY = "givat_ram_route_history_v1";
 const LOCAL_ROUTE_PAYLOADS_KEY = "givat_ram_route_payloads_v1";
+const LOCAL_DELETED_HISTORY_KEYS = "givat_ram_deleted_history_keys_v1";
 const LOCAL_OSRM_WALK_CACHE_KEY = "givat_ram_osrm_walk_cache_v1";
 const LOCAL_TOUR_SEEN_KEY = "derech_habira_tour_seen_v1";
 const OSRM_FOOT_BASE_URL = "https://routing.openstreetmap.de/routed-foot/route/v1/foot";
@@ -412,6 +413,37 @@ function getLocalRoutePayload(pairKey) {
   return store[pairKey] && store[pairKey].data ? store[pairKey].data : null;
 }
 
+function removeLocalRoutePayload(pairKey) {
+  if (!pairKey) return;
+  try {
+    const store = readLocalRoutePayloads();
+    if (Object.prototype.hasOwnProperty.call(store, pairKey)) {
+      delete store[pairKey];
+      localStorage.setItem(LOCAL_ROUTE_PAYLOADS_KEY, JSON.stringify(store));
+    }
+  } catch (err) {
+    // Ignore storage quota issues
+  }
+}
+
+function readDeletedHistoryKeys() {
+  try {
+    const raw = localStorage.getItem(LOCAL_DELETED_HISTORY_KEYS);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed.map(String) : []);
+  } catch (err) {
+    return new Set();
+  }
+}
+
+function writeDeletedHistoryKeys(keySet) {
+  try {
+    localStorage.setItem(LOCAL_DELETED_HISTORY_KEYS, JSON.stringify(Array.from(keySet).slice(-100)));
+  } catch (err) {
+    // Ignore storage quota issues
+  }
+}
+
 function buildOfflineFallbackPayloadFromHistory(entry) {
   if (!entry || !entry.origin || !entry.destination) return null;
   const oLat = Number(entry.origin.lat);
@@ -515,10 +547,12 @@ function rankTopHistoryItems(items) {
 }
 
 function mergeHistoryLists(localItems, serverItems) {
+  const deletedKeys = readDeletedHistoryKeys();
   const byKey = new Map();
-  const addEntry = (item) => {
+  const addEntry = (item, respectDeleted = false) => {
     if (!item || !item.pair_key || !item.origin || !item.destination) return;
     const key = String(item.pair_key);
+    if (respectDeleted && deletedKeys.has(key)) return;
     const existing = byKey.get(key);
     if (!existing) {
       byKey.set(key, {
@@ -544,8 +578,8 @@ function mergeHistoryLists(localItems, serverItems) {
       top_summary: newer.top_summary || existing.top_summary || null,
     });
   };
-  (Array.isArray(localItems) ? localItems : []).forEach(addEntry);
-  (Array.isArray(serverItems) ? serverItems : []).forEach(addEntry);
+  (Array.isArray(localItems) ? localItems : []).forEach((it) => addEntry(it, true));
+  (Array.isArray(serverItems) ? serverItems : []).forEach((it) => addEntry(it, true));
   return rankTopHistoryItems(Array.from(byKey.values()));
 }
 
@@ -576,6 +610,13 @@ function recordRouteClick(clickedRoute, originObj, destObj, fullPayload) {
   const destMeta = resolvePointCoordsForHistory(destObj, payloadDest);
   const pairKey = buildRoutePairKey(originMeta, destMeta);
   if (!pairKey) return;
+
+  // If the user explicitly clicks a previously deleted route again, restore it
+  const deletedKeys = readDeletedHistoryKeys();
+  if (deletedKeys.has(pairKey)) {
+    deletedKeys.delete(pairKey);
+    writeDeletedHistoryKeys(deletedKeys);
+  }
 
   const nowIso = new Date().toISOString();
   const topSummary = {
@@ -663,12 +704,55 @@ async function refreshRouteHistory() {
 }
 
 const HISTORY_STOP_SNAP_METERS = 35;
+const NEARBY_GENERAL_LABEL_RADIUS_M = 150;
+const NEARBY_AREA_RADIUS_M = 650;
+
+const JERUSALEM_AREAS = [
+  { label: "קמפוס גבעת רם", lat: 31.7744, lon: 35.1978 },
+  { label: "תחנה מרכזית / רוממה", lat: 31.7885, lon: 35.2026 },
+  { label: "שוק מחנה יהודה", lat: 31.7851, lon: 35.2123 },
+  { label: "מרכז העיר / יפו", lat: 31.7815, lon: 35.2185 },
+  { label: "ממילא / העיר העתיקה", lat: 31.7775, lon: 35.2255 },
+  { label: "הרובע היהודי", lat: 31.7760, lon: 35.2317 },
+  { label: "קריית הממשלה", lat: 31.7826, lon: 35.2044 },
+  { label: "רחביה", lat: 31.7734, lon: 35.2116 },
+  { label: "נחלאות", lat: 31.7820, lon: 35.2098 },
+  { label: "בית הכרם", lat: 31.7795, lon: 35.1886 },
+  { label: "קריית משה", lat: 31.7867, lon: 35.1945 },
+  { label: "גבעת מרדכי", lat: 31.7634, lon: 35.1920 },
+  { label: "בית וגן", lat: 31.7662, lon: 35.1820 },
+  { label: "קריית יובל", lat: 31.7584, lon: 35.1744 },
+  { label: "עין כרם / הדסה", lat: 31.7652, lon: 35.1502 },
+  { label: "מלחה", lat: 31.7518, lon: 35.1872 },
+  { label: "קטמון", lat: 31.7580, lon: 35.2055 },
+  { label: "עמק רפאים / המושבה הגרמנית", lat: 31.7640, lon: 35.2194 },
+  { label: "בקעה", lat: 31.7582, lon: 35.2215 },
+  { label: "תלפיות", lat: 31.7516, lon: 35.2165 },
+  { label: "ארמון הנציב", lat: 31.7525, lon: 35.2375 },
+  { label: "גילה", lat: 31.7322, lon: 35.1872 },
+  { label: "הר הצופים", lat: 31.7924, lon: 35.2435 },
+  { label: "הגבעה הצרפתית", lat: 31.8058, lon: 35.2375 },
+  { label: "הר חוצבים", lat: 31.8012, lon: 35.2098 },
+  { label: "רמות", lat: 31.8165, lon: 35.1965 },
+  { label: "פסגת זאב", lat: 31.8255, lon: 35.2448 },
+  { label: "נווה יעקב", lat: 31.8415, lon: 35.2430 },
+  { label: "גאולה / מאה שערים", lat: 31.7905, lon: 35.2195 },
+];
+
 const GENERIC_PIN_LABELS = new Set([
   "",
   "המיקום שלי (GPS)",
   "מיקום ידני במפה",
   "מוצא במפה",
   "יעד במפה",
+  "מוצא שנבחר",
+  "יעד שנבחר",
+  "מוצא שנבחר במפה",
+  "יעד שנבחר במפה",
+  "Selected Origin",
+  "Selected Destination",
+  "Origin",
+  "Destination",
   "מוצא",
   "יעד",
   "נקודה",
@@ -685,7 +769,7 @@ function haversineMetersJs(lat1, lon1, lat2, lon2) {
   return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function findSnappedStopForCoords(lat, lon) {
+function findNearestStopWithDist(lat, lon) {
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Array.isArray(state.stops) || !state.stops.length) {
     return null;
   }
@@ -700,7 +784,46 @@ function findSnappedStopForCoords(lat, lon) {
       bestStop = st;
     }
   }
-  return bestDist <= HISTORY_STOP_SNAP_METERS ? bestStop : null;
+  return bestStop ? { stop: bestStop, distM: bestDist } : null;
+}
+
+function findNearestAreaWithDist(lat, lon) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  let best = null;
+  let bestDist = Infinity;
+  for (let i = 0; i < JERUSALEM_AREAS.length; i += 1) {
+    const area = JERUSALEM_AREAS[i];
+    const d = haversineMetersJs(lat, lon, area.lat, area.lon);
+    if (d < bestDist) {
+      bestDist = d;
+      best = area;
+    }
+  }
+  return best ? { area: best, distM: bestDist } : null;
+}
+
+function resolveNearbyGeneralLabel(lat, lon) {
+  const numLat = Number(lat);
+  const numLon = Number(lon);
+  if (!Number.isFinite(numLat) || !Number.isFinite(numLon)) {
+    return "מיקום במפה";
+  }
+
+  const nearStop = findNearestStopWithDist(numLat, numLon);
+  if (nearStop && nearStop.distM <= HISTORY_STOP_SNAP_METERS) {
+    return getStopNameHe(nearStop.stop);
+  }
+  if (nearStop && nearStop.distM <= NEARBY_GENERAL_LABEL_RADIUS_M) {
+    const shortStop = getShortStopNameHe(nearStop.stop) || getStopNameHe(nearStop.stop);
+    return `ליד ${shortStop}`;
+  }
+
+  const nearArea = findNearestAreaWithDist(numLat, numLon);
+  if (nearArea && nearArea.distM <= NEARBY_AREA_RADIUS_M) {
+    return `אזור ${nearArea.area.label} (${numLat.toFixed(4)}, ${numLon.toFixed(4)})`;
+  }
+
+  return `מיקום ליד (${numLat.toFixed(4)}, ${numLon.toFixed(4)})`;
 }
 
 function formatHistoryPointLabelHtml(point) {
@@ -717,23 +840,50 @@ function formatHistoryPointLabelHtml(point) {
   const isGenericPin = GENERIC_PIN_LABELS.has(rawLabel);
 
   if (Number.isFinite(lat) && Number.isFinite(lon)) {
-    const snapped = findSnappedStopForCoords(lat, lon);
-    if (snapped && isGenericPin) {
-      return escapeHtml(getStopNameHe(snapped));
+    const nearStop = findNearestStopWithDist(lat, lon);
+    if (nearStop && nearStop.distM <= HISTORY_STOP_SNAP_METERS && isGenericPin) {
+      return escapeHtml(getStopNameHe(nearStop.stop));
     }
     if (isGenericPin) {
-      return `<bdi dir="ltr" class="history-coords">${lat.toFixed(4)}, ${lon.toFixed(4)}</bdi>`;
+      if (nearStop && nearStop.distM <= NEARBY_GENERAL_LABEL_RADIUS_M) {
+        const shortStop = getShortStopNameHe(nearStop.stop) || getStopNameHe(nearStop.stop);
+        return escapeHtml(`ליד ${shortStop}`);
+      }
+      const nearArea = findNearestAreaWithDist(lat, lon);
+      if (nearArea && nearArea.distM <= NEARBY_AREA_RADIUS_M) {
+        return `${escapeHtml(`אזור ${nearArea.area.label}`)} <bdi dir="ltr" class="history-coords">(${lat.toFixed(4)}, ${lon.toFixed(4)})</bdi>`;
+      }
+      return `מיקום ליד <bdi dir="ltr" class="history-coords">(${lat.toFixed(4)}, ${lon.toFixed(4)})</bdi>`;
     }
   }
 
-  const localized = localizePlaceName(rawLabel, point.stop_id);
+  const localized = localizePlaceName(rawLabel, point.stop_id, Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null);
   if (localized && !GENERIC_PIN_LABELS.has(localized)) {
     return escapeHtml(localized);
   }
   if (Number.isFinite(lat) && Number.isFinite(lon)) {
-    return `<bdi dir="ltr" class="history-coords">${lat.toFixed(4)}, ${lon.toFixed(4)}</bdi>`;
+    return `מיקום ליד <bdi dir="ltr" class="history-coords">(${lat.toFixed(4)}, ${lon.toFixed(4)})</bdi>`;
   }
   return "נקודה";
+}
+
+function removeHistoryEntry(pairKey) {
+  if (!pairKey) return;
+  const keyStr = String(pairKey);
+  state.routeHistory = state.routeHistory.filter((item) => String(item.pair_key) !== keyStr);
+  writeLocalHistoryMirror(state.routeHistory);
+  removeLocalRoutePayload(keyStr);
+
+  const deletedKeys = readDeletedHistoryKeys();
+  deletedKeys.add(keyStr);
+  writeDeletedHistoryKeys(deletedKeys);
+
+  renderRouteHistory();
+
+  // If all history entries were cleared and online, sync clear with backend without ever failing offline
+  if (navigator.onLine && state.routeHistory.length === 0) {
+    fetch("/api/history", { method: "DELETE" }).catch(() => {});
+  }
 }
 
 function renderRouteHistory() {
@@ -748,15 +898,33 @@ function renderRouteHistory() {
       const oHtml = formatHistoryPointLabelHtml(entry.origin);
       const dHtml = formatHistoryPointLabelHtml(entry.destination);
       const clicks = Math.max(1, Number(entry.click_count || 1));
-      const clickBadge = `<span class="history-click-badge nowrap" dir="ltr" title="מספר לחיצות">&times;${clicks}</span>`;
+      const clickBadge = `<span class="history-click-badge nowrap" dir="ltr" title="מספר לחיצות">${clicks}</span>`;
       return `
-        <button type="button" class="history-item-btn" data-hist-idx="${idx}">
-          <span class="history-route-label">${oHtml} <span class="history-arrow" aria-hidden="true">&larr;</span> ${dHtml}</span>
-          ${clickBadge}
-        </button>
+        <div class="history-item-row">
+          <button type="button" class="history-item-btn" data-hist-idx="${idx}">
+            <span class="history-route-label">${oHtml} <span class="history-arrow" aria-hidden="true">&larr;</span> ${dHtml}</span>
+            ${clickBadge}
+          </button>
+          <button
+            type="button"
+            class="history-remove-btn"
+            data-hist-remove-key="${escapeHtml(entry.pair_key)}"
+            aria-label="הסר מסלול מההיסטוריה"
+            title="הסר מההיסטוריה"
+          >&times;</button>
+        </div>
       `;
     })
     .join("");
+
+  els.historyList.querySelectorAll(".history-remove-btn").forEach((rmBtn) => {
+    rmBtn.addEventListener("click", (evt) => {
+      evt.stopPropagation();
+      evt.preventDefault();
+      const key = rmBtn.getAttribute("data-hist-remove-key");
+      removeHistoryEntry(key);
+    });
+  });
 
   els.historyList.querySelectorAll(".history-item-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -764,8 +932,14 @@ function renderRouteHistory() {
       const entry = state.routeHistory[idx];
       if (!entry) return;
 
-      const oLabelHe = localizePlaceName(entry.origin.label, entry.origin.stop_id);
-      const dLabelHe = localizePlaceName(entry.destination.label, entry.destination.stop_id);
+      const oLabelHe = localizePlaceName(entry.origin.label, entry.origin.stop_id, {
+        lat: entry.origin.lat,
+        lon: entry.origin.lon,
+      });
+      const dLabelHe = localizePlaceName(entry.destination.label, entry.destination.stop_id, {
+        lat: entry.destination.lat,
+        lon: entry.destination.lon,
+      });
 
       if (entry.origin.stop_id && state.stopsById[entry.origin.stop_id]) {
         state.customOrigin = null;
@@ -850,15 +1024,19 @@ function getShortStopNameHe(stop) {
   return full;
 }
 
-function localizePlaceName(rawName, stopId) {
+function localizePlaceName(rawName, stopId, coords = null) {
   if (stopId && state.stopsById[stopId]) {
     return getStopNameHe(state.stopsById[stopId]);
   }
-  if (!rawName) return "";
-  if (state.stopsByNameEn[rawName]) {
-    return state.stopsByNameEn[rawName];
+  const trimmed = String(rawName || "").trim();
+  if (coords && coords.lat != null && coords.lon != null && GENERIC_PIN_LABELS.has(trimmed)) {
+    return resolveNearbyGeneralLabel(coords.lat, coords.lon);
   }
-  const stopMatch = /^Stop\s+(\d+)\s+\((.+)\)$/.exec(rawName);
+  if (!trimmed) return "";
+  if (state.stopsByNameEn[trimmed]) {
+    return state.stopsByNameEn[trimmed];
+  }
+  const stopMatch = /^Stop\s+(\d+)\s+\((.+)\)$/.exec(trimmed);
   if (stopMatch) {
     const matchedStop = state.stopsById[stopMatch[1]];
     if (matchedStop) {
@@ -868,12 +1046,12 @@ function localizePlaceName(rawName, stopId) {
   const knownLabels = {
     Origin: "מוצא",
     Destination: "יעד",
-    "Selected Origin": "מוצא שנבחר",
-    "Selected Destination": "יעד שנבחר",
+    "Selected Origin": "מיקום מוצא",
+    "Selected Destination": "מיקום יעד",
     "My GPS Location": "המיקום שלי (GPS)",
     "Safra Campus Center": CAMPUS_CENTER.label,
   };
-  return knownLabels[rawName] || rawName;
+  return knownLabels[trimmed] || trimmed;
 }
 
 function localizeOperator(operator) {
@@ -951,6 +1129,10 @@ async function applyUserLocation(lat, lon, label, markAsUserSelected = true) {
   }
   state.customOrigin = null;
   await fetchStops();
+  if (GENERIC_PIN_LABELS.has(String(label || "").trim())) {
+    state.userLocation.label = resolveNearbyGeneralLabel(lat, lon);
+    populateRouteSelects();
+  }
   renderUserMarker();
 
   // Auto-sync Origin in Route Planner to user's updated location
@@ -1029,13 +1211,19 @@ function populateRouteSelects() {
     if (state.userLocation) {
       const gpsOpt = document.createElement("option");
       gpsOpt.value = "gps";
-      gpsOpt.textContent = `${state.userLocation.label} (${state.userLocation.lat.toFixed(4)}, ${state.userLocation.lon.toFixed(4)})`;
+      const hasCoords = /\(\d+\.\d+,\s*\d+\.\d+\)/.test(String(state.userLocation.label || ""));
+      gpsOpt.textContent = hasCoords
+        ? state.userLocation.label
+        : `${state.userLocation.label} (${state.userLocation.lat.toFixed(4)}, ${state.userLocation.lon.toFixed(4)})`;
       selectEl.appendChild(gpsOpt);
     }
     if (customPoint) {
       const customOpt = document.createElement("option");
       customOpt.value = "custom";
-      customOpt.textContent = `${customPoint.label} (${customPoint.lat.toFixed(4)}, ${customPoint.lon.toFixed(4)})`;
+      const hasCoords = /\(\d+\.\d+,\s*\d+\.\d+\)/.test(String(customPoint.label || ""));
+      customOpt.textContent = hasCoords
+        ? customPoint.label
+        : `${customPoint.label} (${customPoint.lat.toFixed(4)}, ${customPoint.lon.toFixed(4)})`;
       selectEl.appendChild(customOpt);
     }
     PRESET_LANDMARKS.forEach((lm) => {
@@ -1291,7 +1479,7 @@ function renderUserMarker() {
       weight: 2,
       fillOpacity: 1,
     })
-      .bindTooltip("מוצא שנבחר במפה", { direction: "top" })
+      .bindTooltip(`מוצא: ${escapeHtml(state.customOrigin.label)}`, { direction: "top" })
       .addTo(markerLayer);
   }
   if (state.customDest) {
@@ -1302,7 +1490,7 @@ function renderUserMarker() {
       weight: 2,
       fillOpacity: 1,
     })
-      .bindTooltip("יעד שנבחר במפה", { direction: "top" })
+      .bindTooltip(`יעד: ${escapeHtml(state.customDest.label)}`, { direction: "top" })
       .addTo(markerLayer);
   }
 }
@@ -1771,8 +1959,16 @@ function buildHebrewDurationFormula(route) {
 }
 
 function describeLegHebrew(leg, waitIndex) {
-  const fromHe = localizePlaceName(leg.from_name, leg.from_stop_id);
-  const toHe = localizePlaceName(leg.to_name, leg.to_stop_id);
+  const startCoord =
+    Array.isArray(leg.coords) && leg.coords.length >= 1 && Array.isArray(leg.coords[0])
+      ? { lat: leg.coords[0][0], lon: leg.coords[0][1] }
+      : null;
+  const endCoord =
+    Array.isArray(leg.coords) && leg.coords.length >= 2 && Array.isArray(leg.coords[leg.coords.length - 1])
+      ? { lat: leg.coords[leg.coords.length - 1][0], lon: leg.coords[leg.coords.length - 1][1] }
+      : null;
+  const fromHe = localizePlaceName(leg.from_name, leg.from_stop_id, startCoord);
+  const toHe = localizePlaceName(leg.to_name, leg.to_stop_id, endCoord);
 
   if (leg.type === "walk") {
     if (leg.label === "Direct walk") {
@@ -3178,11 +3374,11 @@ map.on("click", async (evt) => {
   }
 
   if (activePick === "origin") {
-    state.customOrigin = { lat, lon: lng, label: "מוצא במפה" };
+    state.customOrigin = { lat, lon: lng, label: resolveNearbyGeneralLabel(lat, lng) };
     populateRouteSelects();
     els.originSelect.value = "custom";
   } else if (activePick === "dest") {
-    state.customDest = { lat, lon: lng, label: "יעד במפה" };
+    state.customDest = { lat, lon: lng, label: resolveNearbyGeneralLabel(lat, lng) };
     populateRouteSelects();
     els.destSelect.value = "custom";
   }

@@ -11,7 +11,7 @@
   "theme_color": "#0f766e",
   "icons": [
     {
-      "src": "/static/favicon.svg",
+      "src": "/static/Jerusalem_emblem.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"

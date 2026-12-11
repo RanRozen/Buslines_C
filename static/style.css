@@ -72,6 +72,7 @@ html, body {
 .brand-favicon {
   width: 20px;
   height: 20px;
+  object-fit: contain;
   flex-shrink: 0;
   display: block;
 }
@@ -1118,8 +1119,15 @@ select:focus {
   display: none;
 }
 
+.history-item-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
 .history-item-btn {
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   border: 1px solid #e2e8f0;
   border-radius: 5px;
   background: #fff;
@@ -1138,6 +1146,30 @@ select:focus {
 .history-item-btn:hover {
   border-color: var(--primary);
   background: #f0fdfa;
+}
+
+.history-remove-btn {
+  flex: 0 0 auto;
+  width: 24px;
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+  background: #fff;
+  color: #64748b;
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.history-remove-btn:hover {
+  background: #fee2e2;
+  color: #b91c1c;
+  border-color: #fca5a5;
 }
 
 .history-route-label {
