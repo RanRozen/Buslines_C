@@ -6,7 +6,7 @@
 | :--- | :--- |
 | **Live Web App (Vercel)** | https://buslines-c.vercel.app/ |
 | **GitHub Repository** | https://github.com/RanRozen/Buslines_C/tree/main |
-| **Demo Video (YouTube)** | **[]** / **[https://youtu.be/251tRrSCj2A]** |
+| **Demo Video (YouTube)** | https://youtu.be/251tRrSCj2A |
 
 ---
 
