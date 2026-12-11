@@ -284,12 +284,34 @@ def test_flask_api_endpoints():
     assert 'id="sort-anim-modal"' in html_text
     assert 'id="sort-speed-slider"' in html_text
     assert 'min="0.5"' in html_text and 'max="4"' in html_text
+    assert "<title>דרך הבירה</title>" in html_text
+    assert "<h1>דרך הבירה</h1>" in html_text
+    assert 'href="/static/favicon.svg"' in html_text
+    assert 'id="btn-start-tour"' in html_text
+    assert 'title="הדרכה קצרה"' in html_text
+    assert 'id="guided-tour-root"' in html_text
+    assert 'id="guided-tour-card"' in html_text
+    assert ">דילוג<" in html_text and ">הקודם<" in html_text and ">הבא<" in html_text
+
+    # Favicon & PWA manifest branding
+    fav_resp = client.get("/static/favicon.svg")
+    assert fav_resp.status_code == 200
+    assert b"<svg" in fav_resp.data
+
+    manifest_resp = client.get("/static/manifest.json")
+    assert manifest_resp.status_code == 200
+    manifest_json = manifest_resp.get_json()
+    assert manifest_json["name"] == "דרך הבירה"
+    assert manifest_json["short_name"] == "דרך הבירה"
 
     # PWA Service Worker served from root scope
     sw_resp = client.get("/sw.js")
     assert sw_resp.status_code == 200
     assert sw_resp.headers.get("Service-Worker-Allowed") == "/"
     assert "no-cache" in (sw_resp.headers.get("Cache-Control") or "")
+    sw_text = sw_resp.data.decode("utf-8")
+    assert "/static/favicon.svg" in sw_text
+    assert "jlm-transit-shell-v4" in sw_text
 
     # Stops proximity (C-sorted ascending by distance to user)
     stop_1699 = PROVIDER.get_stop("1699")

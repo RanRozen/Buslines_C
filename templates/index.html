@@ -4,8 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0f766e" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
   <link rel="manifest" href="{{ url_for('static', filename='manifest.json', v=static_version) }}" />
-  <title>נתב תחבורה ציבורית גבעת רם — מנוע מיון ב-C</title>
+  <title>דרך הבירה</title>
   <link
     rel="stylesheet"
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
@@ -19,7 +20,10 @@
     <aside class="sidebar">
       <header class="app-header">
         <div class="brand-row">
-          <h1>תחבורה ציבורית גבעת רם</h1>
+          <div class="brand-title-wrap">
+            <img src="/static/favicon.svg" alt="" class="brand-favicon" width="20" height="20" />
+            <h1>דרך הבירה</h1>
+          </div>
           <div class="header-badges">
             <span
               id="source-status-pill"
@@ -34,6 +38,13 @@
               aria-label="מנפיש את אלגוריתם המיון"
               aria-pressed="false"
             >הנפשה</button>
+            <button
+              id="btn-start-tour"
+              class="pill pill-tour"
+              type="button"
+              title="הדרכה קצרה"
+              aria-label="הדרכה קצרה"
+            >?</button>
           </div>
         </div>
 
@@ -78,7 +89,7 @@
         </div>
       </header>
 
-      <nav class="mode-tabs" role="tablist">
+      <nav id="mode-tabs-nav" class="mode-tabs" role="tablist">
         <button id="tab-route" class="tab-btn active" type="button" role="tab" aria-selected="true">
           מסלול
         </button>
@@ -325,6 +336,32 @@
           />
           <strong id="sort-speed-label" dir="ltr">1x</strong>
         </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- הדרכה אינטראקטיבית קצרה (4 שלבים, ללא תלויות חיצוניות) -->
+  <div id="guided-tour-root" class="tour-root hidden" aria-hidden="true">
+    <div id="guided-tour-backdrop" class="tour-backdrop"></div>
+    <div id="guided-tour-spotlight" class="tour-spotlight hidden"></div>
+    <div
+      id="guided-tour-card"
+      class="tour-card"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="tour-step-title"
+    >
+      <div class="tour-card-header">
+        <h3 id="tour-step-title" class="tour-step-title"></h3>
+        <span id="tour-step-counter" class="pill pill-tour-step" dir="ltr">1 / 4</span>
+      </div>
+      <p id="tour-step-body" class="tour-step-body"></p>
+      <div class="tour-card-footer">
+        <button id="btn-tour-skip" class="btn btn-outline btn-sm" type="button">דילוג</button>
+        <div class="tour-nav-btns">
+          <button id="btn-tour-prev" class="btn btn-secondary btn-sm" type="button">הקודם</button>
+          <button id="btn-tour-next" class="btn btn-primary btn-sm" type="button">הבא</button>
+        </div>
       </div>
     </div>
   </div>

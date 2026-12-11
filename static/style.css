@@ -62,10 +62,49 @@ html, body {
   gap: 6px;
 }
 
+.brand-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.brand-favicon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  display: block;
+}
+
 .header-badges {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+.pill-tour {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #e2e8f0;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 800;
+  cursor: pointer;
+  line-height: 1;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.pill-tour:hover {
+  background: #f0fdfa;
+  border-color: var(--primary);
+  color: var(--primary-dark);
 }
 
 .app-header h1 {
@@ -1101,6 +1140,41 @@ select:focus {
   background: #f0fdfa;
 }
 
+.history-route-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.history-arrow {
+  color: var(--primary);
+  font-weight: 800;
+  margin: 0 3px;
+}
+
+.history-coords {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 0.69rem;
+  color: #334155;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.history-click-badge {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
 .metric-chip {
   background: #f1f5f9;
   padding: 2px 6px;
@@ -1569,6 +1643,110 @@ select:focus {
   width: 110px;
   accent-color: var(--primary);
   cursor: pointer;
+}
+
+/* ============================================================================
+ * Zero-Dependency First-Visit Interactive Guided Tour (RTL Spotlight)
+ * ============================================================================ */
+
+.tour-root {
+  position: fixed;
+  inset: 0;
+  z-index: 2500;
+}
+
+.tour-root.hidden {
+  display: none;
+}
+
+.tour-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.58);
+  transition: background 0.18s ease;
+}
+
+.tour-backdrop.spotlight-active {
+  background: transparent;
+}
+
+.tour-spotlight {
+  position: fixed;
+  z-index: 2501;
+  border-radius: 8px;
+  border: 2.5px solid #facc15;
+  box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.58), 0 0 18px rgba(250, 204, 21, 0.48);
+  pointer-events: none;
+  transition: top 0.2s ease, left 0.2s ease, width 0.2s ease, height 0.2s ease;
+}
+
+.tour-spotlight.hidden {
+  display: none;
+}
+
+.tour-card {
+  position: fixed;
+  z-index: 2502;
+  width: min(355px, calc(100vw - 24px));
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.34);
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  direction: rtl;
+  text-align: right;
+  transition: top 0.2s ease, left 0.2s ease;
+}
+
+.tour-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tour-step-title {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--text);
+  margin: 0;
+}
+
+.pill-tour-step {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+  font-size: 0.7rem;
+}
+
+.tour-step-body {
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: #334155;
+  margin: 0;
+}
+
+.tour-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.tour-nav-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tour-nav-btns button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 @media (max-width: 900px) {

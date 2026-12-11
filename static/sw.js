@@ -1,8 +1,8 @@
-/* Service Worker for Jerusalem Transit C-Engine PWA (True Offline Mode) */
+/* Service Worker for Derech HaBira (Jerusalem Transit C-Engine PWA — True Offline Mode) */
 
-const APP_SHELL_CACHE = "jlm-transit-shell-v3";
-const TILE_CACHE = "jlm-transit-tiles-v3";
-const API_CACHE = "jlm-transit-api-v3";
+const APP_SHELL_CACHE = "jlm-transit-shell-v4";
+const TILE_CACHE = "jlm-transit-tiles-v4";
+const API_CACHE = "jlm-transit-api-v4";
 const MAX_CACHED_TILES = 200;
 const NETWORK_TIMEOUT_MS = 2500;
 
@@ -11,6 +11,7 @@ const APP_SHELL_URLS = [
   "/static/style.css",
   "/static/app.js",
   "/static/manifest.json",
+  "/static/favicon.svg",
   "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
   "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js",
 ];

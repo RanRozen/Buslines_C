@@ -37,6 +37,7 @@ const PRESET_LANDMARKS = [
 const LOCAL_HISTORY_STORAGE_KEY = "givat_ram_route_history_v1";
 const LOCAL_ROUTE_PAYLOADS_KEY = "givat_ram_route_payloads_v1";
 const LOCAL_OSRM_WALK_CACHE_KEY = "givat_ram_osrm_walk_cache_v1";
+const LOCAL_TOUR_SEEN_KEY = "derech_habira_tour_seen_v1";
 const OSRM_FOOT_BASE_URL = "https://routing.openstreetmap.de/routed-foot/route/v1/foot";
 const OSRM_TIMEOUT_MS = 2000;
 const MAX_CACHED_WALK_LEGS = 50;
@@ -120,11 +121,24 @@ const stopMarkers = {};
 
 const els = {
   btnSortAnimToggle: document.getElementById("btn-sort-anim-toggle"),
+  btnStartTour: document.getElementById("btn-start-tour"),
   sourceStatusPill: document.getElementById("source-status-pill"),
   demoModeBar: document.getElementById("demo-mode-bar"),
   offlineSlotBar: document.getElementById("offline-slot-bar"),
   histDaySelect: document.getElementById("hist-day-select"),
   histPeriodSelect: document.getElementById("hist-period-select"),
+
+  // Guided Tour
+  guidedTourRoot: document.getElementById("guided-tour-root"),
+  guidedTourBackdrop: document.getElementById("guided-tour-backdrop"),
+  guidedTourSpotlight: document.getElementById("guided-tour-spotlight"),
+  guidedTourCard: document.getElementById("guided-tour-card"),
+  tourStepTitle: document.getElementById("tour-step-title"),
+  tourStepCounter: document.getElementById("tour-step-counter"),
+  tourStepBody: document.getElementById("tour-step-body"),
+  btnTourSkip: document.getElementById("btn-tour-skip"),
+  btnTourPrev: document.getElementById("btn-tour-prev"),
+  btnTourNext: document.getElementById("btn-tour-next"),
 
   // Sort Animation Modal
   sortAnimModal: document.getElementById("sort-anim-modal"),
@@ -648,6 +662,80 @@ async function refreshRouteHistory() {
   }
 }
 
+const HISTORY_STOP_SNAP_METERS = 35;
+const GENERIC_PIN_LABELS = new Set([
+  "",
+  "המיקום שלי (GPS)",
+  "מיקום ידני במפה",
+  "מוצא במפה",
+  "יעד במפה",
+  "מוצא",
+  "יעד",
+  "נקודה",
+]);
+
+function haversineMetersJs(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const r = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function findSnappedStopForCoords(lat, lon) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Array.isArray(state.stops) || !state.stops.length) {
+    return null;
+  }
+  let bestStop = null;
+  let bestDist = Infinity;
+  for (let i = 0; i < state.stops.length; i += 1) {
+    const st = state.stops[i];
+    if (st == null || st.lat == null || st.lon == null) continue;
+    const d = haversineMetersJs(lat, lon, Number(st.lat), Number(st.lon));
+    if (d < bestDist) {
+      bestDist = d;
+      bestStop = st;
+    }
+  }
+  return bestDist <= HISTORY_STOP_SNAP_METERS ? bestStop : null;
+}
+
+function formatHistoryPointLabelHtml(point) {
+  if (!point) return "נקודה";
+  if (point.stop_id) {
+    const st = state.stopsById[point.stop_id];
+    const name = st ? getStopNameHe(st) : localizePlaceName(point.label, point.stop_id);
+    return escapeHtml(name || `תחנה ${point.stop_id}`);
+  }
+
+  const lat = Number(point.lat);
+  const lon = Number(point.lon);
+  const rawLabel = String(point.label || "").trim();
+  const isGenericPin = GENERIC_PIN_LABELS.has(rawLabel);
+
+  if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    const snapped = findSnappedStopForCoords(lat, lon);
+    if (snapped && isGenericPin) {
+      return escapeHtml(getStopNameHe(snapped));
+    }
+    if (isGenericPin) {
+      return `<bdi dir="ltr" class="history-coords">${lat.toFixed(4)}, ${lon.toFixed(4)}</bdi>`;
+    }
+  }
+
+  const localized = localizePlaceName(rawLabel, point.stop_id);
+  if (localized && !GENERIC_PIN_LABELS.has(localized)) {
+    return escapeHtml(localized);
+  }
+  if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    return `<bdi dir="ltr" class="history-coords">${lat.toFixed(4)}, ${lon.toFixed(4)}</bdi>`;
+  }
+  return "נקודה";
+}
+
 function renderRouteHistory() {
   els.historyCount.textContent = String(state.routeHistory.length);
   if (!state.routeHistory.length) {
@@ -657,20 +745,14 @@ function renderRouteHistory() {
 
   els.historyList.innerHTML = state.routeHistory
     .map((entry, idx) => {
-      const oLabel = localizePlaceName(entry.origin.label, entry.origin.stop_id);
-      const dLabel = localizePlaceName(entry.destination.label, entry.destination.stop_id);
-      const top = entry.top_summary;
+      const oHtml = formatHistoryPointLabelHtml(entry.origin);
+      const dHtml = formatHistoryPointLabelHtml(entry.destination);
       const clicks = Math.max(1, Number(entry.click_count || 1));
-      const clickBadge = clicks > 1 ? `<span class="nowrap" style="font-size:0.68rem;color:#64748b;margin-right:4px;" title="מספר לחיצות">(${clicks}×)</span>` : "";
-      const summary = top
-        ? top.is_walk_only
-          ? `הליכה (${top.total_duration_min}\u00A0דק')`
-          : `קו ${top.lines.map((ln) => formatLineLtrSpan(ln)).join(" ← ")} (${top.total_duration_min}\u00A0דק')`
-        : "";
+      const clickBadge = `<span class="history-click-badge nowrap" dir="ltr" title="מספר לחיצות">&times;${clicks}</span>`;
       return `
         <button type="button" class="history-item-btn" data-hist-idx="${idx}">
-          <span>${escapeHtml(oLabel)} &larr; ${escapeHtml(dLabel)}${clickBadge}</span>
-          <span class="nowrap" style="font-weight:700;color:#0f766e;">${summary}</span>
+          <span class="history-route-label">${oHtml} <span class="history-arrow" aria-hidden="true">&larr;</span> ${dHtml}</span>
+          ${clickBadge}
         </button>
       `;
     })
@@ -3108,6 +3190,227 @@ map.on("click", async (evt) => {
   switchMode("route");
 });
 
+/* ============================================================================
+ * Zero-Dependency First-Visit Interactive Guided Tour (4 Panel Steps)
+ * ============================================================================ */
+
+const GUIDED_TOUR_STEPS = [
+  {
+    getTarget: () => document.getElementById("mode-tabs-nav"),
+    title: "פאנל הטאבים (מסלול / קווים / תחנה)",
+    body: "שלוש תצוגות עיקריות: \"מסלול\" לתכנון נסיעה מלא ממוצא ליעד על המפה, \"קווים\" להצגת כל התחנות והקווים ברדיוס 500 מ' מהמיקום שבחרת, ו\"תחנה\" לבדיקת כל הקווים והזמנים בתחנה בודדת.",
+  },
+  {
+    ensureMode: "route",
+    getTarget: () =>
+      document.getElementById("route-history-wrap") ||
+      document.getElementById("panel-route"),
+    title: "תכנון מסלול, מפה והיסטוריה ל-Offline",
+    body: "לחיצה על כל כרטיס מסלול מציגה אותו על המפה ושומרת את כל אפשרויות הנסיעה שלו ב\"היסטוריית מסלולים\" (Top 10 לפי מספר לחיצות) — כך שתוכל לפתוח אותם מיידית גם במצב \"לא מקוון / שיבוש GPS\".",
+  },
+  {
+    getTarget: () => {
+      if (state.mode === "nearby") return els.nearbySortBar;
+      if (state.mode === "stop") return els.stopSortBar;
+      return els.routeSortBar;
+    },
+    title: "פאנל המיון — 100% מנוע C",
+    body: "כל המיון של המסלולים, התחנות והקווים (זמן נסיעה, מרחק, תדירות ושם קו) מתבצע ישירות בספריית ה-C המקומפלת (libbus.so): אלגוריתם Quick Sort למדדים מספריים ו-Bubble Sort למיון לפי שם קו.",
+  },
+  {
+    getTarget: () => els.btnSortAnimToggle,
+    title: 'כפתור "הנפשה" — ויזואליזציית מיון',
+    body: 'הפעלת כפתור "הנפשה" (צבע ירוק) פותחת חלון הנפשה אינטראקטיבי צעד-אחר-צעד של אלגוריתם המיון ב-C (Quick Sort או Bubble Sort) על הנתונים שעל המסך בכל לחיצה על כפתור מיון.',
+  },
+];
+
+const tourState = {
+  isOpen: false,
+  stepIndex: 0,
+};
+
+function hasSeenGuidedTour() {
+  try {
+    return window.localStorage.getItem(LOCAL_TOUR_SEEN_KEY) === "1";
+  } catch (err) {
+    return false;
+  }
+}
+
+function markGuidedTourSeen() {
+  try {
+    window.localStorage.setItem(LOCAL_TOUR_SEEN_KEY, "1");
+  } catch (err) {
+    // Ignore storage restrictions
+  }
+}
+
+function isElementVisibleForTour(el) {
+  if (!el || typeof el.getBoundingClientRect !== "function") return false;
+  const rect = el.getBoundingClientRect();
+  return rect.width > 4 && rect.height > 4;
+}
+
+function positionGuidedTourOverlay(targetEl) {
+  if (!els.guidedTourCard || !els.guidedTourSpotlight || !els.guidedTourBackdrop) return;
+
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const cardRect = els.guidedTourCard.getBoundingClientRect();
+  const cardW = cardRect.width || Math.min(355, vw - 24);
+  const cardH = cardRect.height || 180;
+  const margin = 12;
+
+  if (!isElementVisibleForTour(targetEl)) {
+    els.guidedTourSpotlight.classList.add("hidden");
+    els.guidedTourBackdrop.classList.remove("spotlight-active");
+    els.guidedTourCard.style.top = `${Math.max(margin, Math.round((vh - cardH) / 2))}px`;
+    els.guidedTourCard.style.left = `${Math.max(margin, Math.round((vw - cardW) / 2))}px`;
+    return;
+  }
+
+  const rect = targetEl.getBoundingClientRect();
+  const pad = 5;
+  const spotTop = Math.max(4, Math.round(rect.top - pad));
+  const spotLeft = Math.max(4, Math.round(rect.left - pad));
+  const spotW = Math.min(vw - spotLeft - 4, Math.round(rect.width + pad * 2));
+  const spotH = Math.min(vh - spotTop - 4, Math.round(rect.height + pad * 2));
+
+  els.guidedTourSpotlight.style.top = `${spotTop}px`;
+  els.guidedTourSpotlight.style.left = `${spotLeft}px`;
+  els.guidedTourSpotlight.style.width = `${spotW}px`;
+  els.guidedTourSpotlight.style.height = `${spotH}px`;
+  els.guidedTourSpotlight.classList.remove("hidden");
+  els.guidedTourBackdrop.classList.add("spotlight-active");
+
+  let top;
+  let left;
+  // On desktop RTL, sidebar sits on the right; place tooltip cleanly to its left over the map
+  if (vw > 900 && spotLeft >= cardW + 24) {
+    left = spotLeft - cardW - 16;
+    top = spotTop;
+  } else if (spotTop + spotH + cardH + 20 <= vh) {
+    // Below target
+    top = spotTop + spotH + 12;
+    left = Math.min(vw - cardW - margin, Math.max(margin, spotLeft + spotW - cardW));
+  } else if (spotTop - cardH - 20 >= margin) {
+    // Above target
+    top = spotTop - cardH - 12;
+    left = Math.min(vw - cardW - margin, Math.max(margin, spotLeft + spotW - cardW));
+  } else {
+    // Fallback center
+    top = Math.round((vh - cardH) / 2);
+    left = Math.round((vw - cardW) / 2);
+  }
+
+  top = Math.min(vh - cardH - margin, Math.max(margin, Math.round(top)));
+  left = Math.min(vw - cardW - margin, Math.max(margin, Math.round(left)));
+  els.guidedTourCard.style.top = `${top}px`;
+  els.guidedTourCard.style.left = `${left}px`;
+}
+
+function renderGuidedTourStep() {
+  if (!tourState.isOpen || !els.guidedTourRoot) return;
+  const step = GUIDED_TOUR_STEPS[tourState.stepIndex];
+  if (!step) return;
+
+  if (step.ensureMode && state.mode !== step.ensureMode) {
+    switchMode(step.ensureMode);
+  }
+
+  const total = GUIDED_TOUR_STEPS.length;
+  if (els.tourStepTitle) els.tourStepTitle.textContent = step.title;
+  if (els.tourStepBody) els.tourStepBody.textContent = step.body;
+  if (els.tourStepCounter) els.tourStepCounter.textContent = `${tourState.stepIndex + 1} / ${total}`;
+  if (els.btnTourPrev) els.btnTourPrev.disabled = tourState.stepIndex === 0;
+  if (els.btnTourNext) {
+    els.btnTourNext.textContent = tourState.stepIndex === total - 1 ? "סיום" : "הבא";
+  }
+
+  const targetEl = typeof step.getTarget === "function" ? step.getTarget() : null;
+  if (targetEl && typeof targetEl.scrollIntoView === "function") {
+    try {
+      targetEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } catch (err) {
+      // Ignore unsupported scrollIntoView options
+    }
+  }
+
+  // Defer one frame so card height reflects updated text before clamping position
+  window.requestAnimationFrame(() => {
+    if (tourState.isOpen) {
+      positionGuidedTourOverlay(targetEl);
+    }
+  });
+}
+
+function startGuidedTour(stepIdx = 0) {
+  if (!els.guidedTourRoot) return;
+  tourState.isOpen = true;
+  tourState.stepIndex = Math.max(0, Math.min(GUIDED_TOUR_STEPS.length - 1, stepIdx));
+  els.guidedTourRoot.classList.remove("hidden");
+  els.guidedTourRoot.setAttribute("aria-hidden", "false");
+  renderGuidedTourStep();
+}
+
+function closeGuidedTour() {
+  tourState.isOpen = false;
+  markGuidedTourSeen();
+  if (els.guidedTourRoot) {
+    els.guidedTourRoot.classList.add("hidden");
+    els.guidedTourRoot.setAttribute("aria-hidden", "true");
+  }
+  if (els.guidedTourSpotlight) {
+    els.guidedTourSpotlight.classList.add("hidden");
+  }
+}
+
+if (els.btnStartTour) {
+  els.btnStartTour.addEventListener("click", () => startGuidedTour(0));
+}
+
+if (els.btnTourSkip) {
+  els.btnTourSkip.addEventListener("click", closeGuidedTour);
+}
+
+if (els.guidedTourBackdrop) {
+  els.guidedTourBackdrop.addEventListener("click", closeGuidedTour);
+}
+
+if (els.btnTourPrev) {
+  els.btnTourPrev.addEventListener("click", () => {
+    if (tourState.stepIndex > 0) {
+      tourState.stepIndex -= 1;
+      renderGuidedTourStep();
+    }
+  });
+}
+
+if (els.btnTourNext) {
+  els.btnTourNext.addEventListener("click", () => {
+    if (tourState.stepIndex < GUIDED_TOUR_STEPS.length - 1) {
+      tourState.stepIndex += 1;
+      renderGuidedTourStep();
+    } else {
+      closeGuidedTour();
+    }
+  });
+}
+
+document.addEventListener("keydown", (evt) => {
+  if (evt.key === "Escape" && tourState.isOpen) {
+    closeGuidedTour();
+  }
+});
+
+window.addEventListener("resize", () => {
+  if (tourState.isOpen) {
+    const step = GUIDED_TOUR_STEPS[tourState.stepIndex];
+    const targetEl = step && typeof step.getTarget === "function" ? step.getTarget() : null;
+    positionGuidedTourOverlay(targetEl);
+  }
+});
+
 /* רישום Service Worker לתמיכת PWA ולא מקוון אמיתי */
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
@@ -3156,4 +3459,12 @@ if ("serviceWorker" in navigator) {
   renderUserMarker();
   await refreshRouteHistory();
   loadRoutes(false);
+
+  if (!hasSeenGuidedTour()) {
+    setTimeout(() => {
+      if (!sortAnimState.isOpen && !tourState.isOpen) {
+        startGuidedTour(0);
+      }
+    }, 450);
+  }
 })();
