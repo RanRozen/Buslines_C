@@ -4,7 +4,7 @@
 
 | Resource / קישור | Link |
 | :--- | :--- |
-| **Live Web App (Vercel)** | https://buslines-878xsmq27-ranrozen.vercel.app/ |
+| **Live Web App (Vercel)** | https://buslines-c.vercel.app/ |
 | **GitHub Repository** | https://github.com/RanRozen/Buslines_C/tree/main |
 | **Demo Video (YouTube)** | **[קישור לסרטון YouTube — יתווסף לפני הגשה]** / **[YouTube Demo Video — link to be added]** |
 
