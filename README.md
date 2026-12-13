@@ -194,7 +194,7 @@ gcc -std=c99 -Wall -Wextra -Wvla main.c sort_bus_lines.c test_bus_lines.c -o sor
 </div>
 
 #### פריסה בענן (Vercel Container / `Dockerfile.vercel`)
-מאחר שהמערכת מריצה ספריות C מקומפלות (`libbus.so` ו-`libbuscache.so`) מעל Linux, הפריסה ב-https://buslines-878xsmq27-ranrozen.vercel.app/ מתבצעת באמצעות Container מבוסס Multi-Stage `Dockerfile.vercel`:
+מאחר שהמערכת מריצה ספריות C מקומפלות (`libbus.so` ו-`libbuscache.so`) מעל Linux, הפריסה ב-[https://buslines-878xsmq27-ranrozen.vercel.app/](https://buslines-c.vercel.app/) מתבצעת באמצעות Container מבוסס Multi-Stage `Dockerfile.vercel`:
 1. **שלב Builder:** קימפול `sort_bus_lines.c` ל-`libbus.so` ו-`bus_cache.c` ל-`libbuscache.so` עם `gcc -std=c99 -Wall -Wextra -Wvla -shared -fPIC`, והתקנת תלויות Python.
 2. **שלב Runtime:** אימג' Python רזה הכולל את הספריות המקומפלות, האפליקציה (`web_app.py`), ומסד הנתונים `jerusalem_transit.db` (עם נפילה בטוחה ל-`jerusalem_givat_ram_transit.json`), מוגש מעל HTTPS מלא המאפשר הפעלת GPS ישירה במובייל (Safari / Chrome).
 
